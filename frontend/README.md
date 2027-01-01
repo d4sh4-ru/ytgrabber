@@ -57,3 +57,13 @@ Angular CLI does not come with an end-to-end testing framework by default. You c
 ## Additional Resources
 
 For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+
+### Optional PWA offline browser smoke
+
+Build the production frontend and the server (from repository root, `go build -o /tmp/ytgrabber-server ./cmd/ytgrabber-server`). With Python Playwright, Chromium and ffmpeg installed, run from the root:
+
+```sh
+python3 frontend/e2e/offline_smoke.py --server /tmp/ytgrabber-server --web frontend/dist/browser
+```
+
+The smoke starts an isolated server on localhost using a temporary data directory and synthetic silent video. It exercises saving, a cold offline reload via the real service worker, OPFS playback/seek, position synchronization, account isolation and session revocation. No actual user library or external media is used. Add `--screenshots DIR` to capture the fixture UI, or `--chromium PATH` for an existing browser. It complements the regular `npm test` suite; it does not emulate iOS WebKit.

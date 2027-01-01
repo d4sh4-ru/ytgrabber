@@ -16,6 +16,8 @@ import { DownloadService } from '../../services/download.service';
 import { NotificationService } from '../../services/notification.service';
 import { AudioPlayerService } from '../../services/audio-player.service';
 import { SessionService } from '../../services/session.service';
+import { OfflineLibraryService } from '../../services/offline-library.service';
+import { formatBytes } from '../../shared/format-bytes';
 import { ShareService } from '../../services/share.service';
 import { MediaCardComponent } from '../media-card/media-card.component';
 import { bypassServiceWorker } from '../../shared/media-url';
@@ -49,6 +51,10 @@ export class LibraryComponent {
     private readonly audioPlayerService = inject(AudioPlayerService);
     private readonly sessionService = inject(SessionService);
     private readonly shareService = inject(ShareService);
+    protected readonly offlineLibrary = inject(OfflineLibraryService);
+    protected readonly formatBytes = formatBytes;
+    @Input() public offlineMode = false;
+    protected onlySaved = false;
     /** The desktop may keep the file on disk; a server always deletes it. */
     protected readonly isDesktop = inject(Transport).isDesktop;
 
@@ -91,7 +97,8 @@ export class LibraryComponent {
     }
 
     protected get visibleItems(): model.VideoRecord[] {
-        return this.activeGroup === 'video' ? this.videoItems : this.audioItems;
+        const items = this.activeGroup === 'video' ? this.videoItems : this.audioItems;
+        return this.onlySaved ? items.filter((item) => this.offlineLibrary.copyFor(item)) : items;
     }
 
     public constructor() {
@@ -113,7 +120,13 @@ export class LibraryComponent {
     }
 
     // --- Card actions ---
-    protected onOpened(item: model.VideoRecord): void {
+    protected async onOpened(item: model.VideoRecord): Promise<void> {
+        try {
+            item = await this.offlineLibrary.playback(item);
+        } catch (error) {
+            this.notificationService.error(error);
+            return;
+        }
         if (item.fileMissing) {
             this.notificationService.error(`Файл не найден: ${item.filePath}`);
             return;

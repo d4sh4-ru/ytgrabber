@@ -101,3 +101,13 @@
         color: v.$text-secondary;
     }
 }
+
+.library__offline {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: v.$text-secondary;
+    font-size: 13px;
+    flex-wrap: wrap;
+}

@@ -3,6 +3,7 @@ import {
     ChangeDetectorRef,
     Component,
     inject,
+    HostListener,
     OnDestroy,
     OnInit,
 } from '@angular/core';
@@ -24,6 +25,7 @@ import { SettingsComponent } from './components/settings/settings.component';
 import { ToastHostComponent } from './components/toast-host/toast-host.component';
 import { LoginComponent } from './components/login/login.component';
 import { IconComponent } from './components/icon/icon.component';
+import { ConfirmDialogComponent } from './components/confirm-dialog/confirm-dialog.component';
 import { Transport } from './api/transport';
 import { SessionService } from './services/session.service';
 import { InstallOffer, InstallService } from './services/install.service';
@@ -31,6 +33,8 @@ import { SHARE_PATH, sharedLink } from './shared/shared-link';
 import { ConnectionService } from './services/connection.service';
 import { AudioPlayerService, AudioTrack } from './services/audio-player.service';
 import { scrollToSection } from './shared/scroll-to-section';
+import { OfflineLibraryService, isNetworkFailure } from './services/offline-library.service';
+import { OWNER_KEY } from './services/offline-store';
 import type { RemoteStatus } from './api/connection';
 
 type AppTab = 'add' | 'library' | 'settings';
@@ -49,6 +53,7 @@ const ACTIVE_JOB_STATUSES: ReadonlySet<string> = new Set(['pending', 'downloadin
         ToastHostComponent,
         LoginComponent,
         IconComponent,
+        ConfirmDialogComponent,
     ],
     templateUrl: './app.html',
     styleUrl: './app.scss',
@@ -68,12 +73,16 @@ export class App implements OnInit, OnDestroy {
     private readonly sessionService = inject(SessionService);
     private readonly installService = inject(InstallService);
     private readonly connectionService = inject(ConnectionService);
+    protected readonly offlineLibrary = inject(OfflineLibraryService);
+    private webReady = false;
+    private checkingSession = false;
     /** Absent in the desktop app and in tests: nothing registers a worker there. */
     private readonly swUpdate = inject(SwUpdate, { optional: true });
     private readonly destroy$ = new Subject<void>();
 
     // --- Session (server only) ---
     protected isLoginRequired = false;
+    protected forgetOfflineConfirmation = false;
     protected isSetupRequired = false;
     protected isAdmin = true;
     private isStarted = false;
@@ -164,6 +173,8 @@ export class App implements OnInit, OnDestroy {
         }
 
         const session = await this.loadSession();
+        this.webReady = true;
+        if (this.offlineLibrary.offline()) return;
         if (!session?.authenticated) {
             this.isLoginRequired = true;
             this.isSetupRequired = session?.setupRequired === true;
@@ -189,14 +200,145 @@ export class App implements OnInit, OnDestroy {
         try {
             return await this.sessionService.load();
         } catch (error: unknown) {
+            if (isNetworkFailure(error) && (await this.enterOffline())) return null;
+            if (
+                (error as { status?: number } | null)?.status === 401 ||
+                (error as { status?: number } | null)?.status === 403
+            ) {
+                await this.offlineLibrary.clear();
+            }
             this.notificationService.error(error);
             return null;
         }
     }
 
+    /** The offline view is deliberately not a logged-in server session. */
+    private async enterOffline(): Promise<boolean> {
+        const snapshot = await this.offlineLibrary.restore();
+        if (!snapshot) return false;
+        this.sessionService.markOffline();
+        this.isStarted = false;
+        this.isLoginRequired = false;
+        this.activeTab = 'library';
+        this.library = snapshot.items.map((item) => ({
+            ...item,
+            positionSeconds:
+                snapshot.positions.find((pos) => pos.id === item.id)?.seconds ??
+                item.positionSeconds,
+        }));
+        this.jobs = [];
+        this.changeDetectorRef.markForCheck();
+        return true;
+    }
+
+    protected get cachedAt(): string {
+        const time = this.offlineLibrary.snapshot()?.updatedAt;
+        return time ? new Date(time).toLocaleString('ru-RU') : '';
+    }
+
+    protected async onRetryConnection(): Promise<void> {
+        await this.resumeWebSession();
+    }
+
+    protected async onForgetOffline(): Promise<void> {
+        this.forgetOfflineConfirmation = false;
+        this.selectedVideo = null;
+        this.audioPlayerService.stop();
+        this.playbackService.reset();
+        await this.offlineLibrary.clear();
+        this.library = [];
+        this.isLoginRequired = true;
+        this.changeDetectorRef.markForCheck();
+    }
+
+    @HostListener('window:online')
+    protected onOnline(): void {
+        if (this.webReady && !this.transport.isDesktopApp) void this.resumeWebSession();
+    }
+
+    @HostListener('window:offline')
+    protected onOffline(): void {
+        if (this.webReady && this.isStarted && !this.transport.isDesktopApp)
+            void this.resumeWebSession();
+    }
+
+    @HostListener('document:visibilitychange')
+    protected onVisible(): void {
+        if (this.webReady && document.visibilityState === 'visible' && !this.transport.isDesktopApp)
+            void this.resumeWebSession();
+    }
+
+    @HostListener('window:storage', ['$event'])
+    protected onStorage(event: StorageEvent): void {
+        if (
+            event.key === OWNER_KEY &&
+            event.oldValue !== event.newValue &&
+            !this.transport.isDesktopApp
+        ) {
+            // An account switched or signed out in another tab. Don't keep displaying its data.
+            this.library = [];
+            this.selectedVideo = null;
+            this.audioPlayerService.stop();
+            this.isLoginRequired = true;
+            this.offlineLibrary.cancelSave();
+            this.changeDetectorRef.markForCheck();
+            location.reload();
+        }
+    }
+
+    private async resumeWebSession(): Promise<void> {
+        if (this.checkingSession || this.transport.isDesktopApp) return;
+        this.checkingSession = true;
+        const cachedOwner = this.offlineLibrary.snapshot()?.owner;
+        const previous = this.sessionService.current;
+        const previousUserId = previous?.user?.id ?? cachedOwner?.userId;
+        const previousDeviceId = previous?.deviceId ?? cachedOwner?.deviceId;
+        const wasOffline = this.offlineLibrary.offline();
+        try {
+            const session = await this.loadSession();
+            if (this.offlineLibrary.offline()) return;
+            if (!session?.authenticated) {
+                this.library = [];
+                this.jobs = [];
+                this.removedJobIds.clear();
+                this.selectedVideo = null;
+                this.audioPlayerService.stop();
+                this.playbackService.reset();
+                this.isStarted = false;
+                this.isLoginRequired = true;
+                this.isSetupRequired = session?.setupRequired === true;
+                return;
+            }
+            if (
+                previousUserId &&
+                (session.user?.id !== previousUserId || session.deviceId !== previousDeviceId)
+            ) {
+                this.library = [];
+                this.jobs = [];
+                this.removedJobIds.clear();
+                this.selectedVideo = null;
+                this.audioPlayerService.stop();
+                this.playbackService.reset();
+            }
+            this.isLoginRequired = false;
+            if (wasOffline) this.playbackService.reset();
+            if (this.isStarted) await this.reload();
+            else await this.start();
+        } finally {
+            this.checkingSession = false;
+            this.changeDetectorRef.markForCheck();
+        }
+    }
+
     private async start(): Promise<void> {
-        const info = await this.settingsService.getAppInfo();
-        this.startupError = info.startupError;
+        try {
+            const info = await this.settingsService.getAppInfo();
+            this.startupError = info.startupError;
+        } catch (error) {
+            if (isNetworkFailure(error) && (await this.enterOffline())) return;
+            this.notificationService.error(error);
+            return;
+        }
         this.changeDetectorRef.markForCheck();
         if (this.startupError) {
             return;
@@ -310,6 +452,10 @@ export class App implements OnInit, OnDestroy {
 
         // Events sent while the connection was down are lost: reload.
         this.transport.reconnected$.pipe(takeUntil(this.destroy$)).subscribe((): void => {
+            if (!this.transport.isDesktopApp) {
+                if (this.webReady) void this.resumeWebSession();
+                return;
+            }
             if (this.isStarted) {
                 void this.reload();
             } else if (this.server) {
@@ -317,6 +463,16 @@ export class App implements OnInit, OnDestroy {
                 // that it answers.
                 location.reload();
             }
+        });
+
+        this.transport.disconnected$?.pipe(takeUntil(this.destroy$)).subscribe(() => {
+            if (this.webReady && this.isStarted && !this.offlineLibrary.offline())
+                void this.resumeWebSession();
+        });
+
+        this.transport.authorizationLost$?.pipe(takeUntil(this.destroy$)).subscribe(() => {
+            if (this.webReady && this.isStarted && !this.checkingSession)
+                void this.resumeWebSession();
         });
 
         // Room under the content for the audio bar only while it's shown.
@@ -425,8 +581,29 @@ export class App implements OnInit, OnDestroy {
     }
 
     private async refreshLibrary(): Promise<void> {
+        if (this.offlineLibrary.offline()) {
+            const snapshot = this.offlineLibrary.snapshot();
+            if (snapshot)
+                this.library = snapshot.items.map((item) => ({
+                    ...item,
+                    positionSeconds:
+                        snapshot.positions.find((pos) => pos.id === item.id)?.seconds ??
+                        item.positionSeconds,
+                }));
+            this.changeDetectorRef.markForCheck();
+            return;
+        }
         try {
-            this.library = await this.downloadService.getLibrary();
+            const identity = this.sessionService.current;
+            let loaded = await this.downloadService.getLibrary();
+            if (!this.transport.isDesktopApp && identity !== this.sessionService.current) return;
+            if (this.offlineLibrary.active) {
+                loaded = await this.offlineLibrary.syncPositions(loaded);
+                if (identity !== this.sessionService.current) return;
+                await this.offlineLibrary.remember(loaded);
+            }
+            if (!this.transport.isDesktopApp && identity !== this.sessionService.current) return;
+            this.library = loaded;
             if (
                 this.selectedVideo &&
                 !this.library.some((video) => video.id === this.selectedVideo?.id)
@@ -435,6 +612,16 @@ export class App implements OnInit, OnDestroy {
             }
             this.changeDetectorRef.markForCheck();
         } catch (error: unknown) {
+            if (isNetworkFailure(error) && (await this.enterOffline())) return;
+            const status = (error as { status?: number } | null)?.status;
+            if (
+                (status === 401 || status === 403) &&
+                !this.transport.isDesktopApp &&
+                !this.checkingSession
+            ) {
+                void this.resumeWebSession();
+                return;
+            }
             this.notificationService.error(error);
         }
     }
