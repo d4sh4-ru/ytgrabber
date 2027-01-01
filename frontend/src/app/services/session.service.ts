@@ -2,6 +2,7 @@ import { inject, Injectable } from '@angular/core';
 import { BehaviorSubject, map, Observable } from 'rxjs';
 import type { CodeCheck, SessionInfo, SignInRequest } from '../api/session';
 import { Transport } from '../api/transport';
+import { OfflineLibraryService } from './offline-library.service';
 
 /**
  * Who is signed in on a server. The desktop app has no users: its
@@ -15,6 +16,7 @@ export class SessionService {
     public readonly isAdmin$: Observable<boolean>;
 
     private readonly transport = inject(Transport);
+    private readonly offlineLibrary = inject(OfflineLibraryService);
     private readonly sessionSubject$ = new BehaviorSubject<SessionInfo | null>(null);
 
     public constructor() {
@@ -30,6 +32,7 @@ export class SessionService {
 
     public async load(): Promise<SessionInfo> {
         const session = await this.transport.session();
+        await this.offlineLibrary.authorize(session);
         this.sessionSubject$.next(session);
         return session;
     }
@@ -40,11 +43,18 @@ export class SessionService {
 
     public async signIn(request: SignInRequest): Promise<SessionInfo> {
         const session = await this.transport.signIn(request);
+        await this.offlineLibrary.authorize(session);
         this.sessionSubject$.next(session);
         return session;
     }
 
+    /** Local read-only mode must never inherit an authenticated/admin session. */
+    public markOffline(): void {
+        this.sessionSubject$.next(null);
+    }
+
     public async signOut(): Promise<void> {
+        await this.offlineLibrary.clear();
         await this.transport.signOut();
         this.sessionSubject$.next({ authenticated: false });
     }

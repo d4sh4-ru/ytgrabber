@@ -149,14 +149,26 @@ export class HttpTransport implements Transport {
         // Looked up per call, so tests can stub the global. The marker
         // header sends the call past the service worker, which caches
         // only the app itself.
-        fetch: (request: Request): Promise<Response> => {
+        fetch: async (request: Request): Promise<Response> => {
             request.headers.set('ngsw-bypass', '1');
-            return fetch(request);
+            const response = await fetch(request);
+            const path = new URL(request.url).pathname;
+            if (
+                (response.status === 401 || response.status === 403) &&
+                !path.startsWith(API_PREFIX + '/session')
+            ) {
+                this.authorizationLostSubject$.next();
+            }
+            return response;
         },
     });
 
     private readonly reconnectedSubject$ = new Subject<void>();
     private readonly eventsSubject$ = new Subject<ServerEvent>();
+    private readonly disconnectedSubject$ = new Subject<void>();
+    private readonly authorizationLostSubject$ = new Subject<void>();
+    public readonly authorizationLost$ = this.authorizationLostSubject$.asObservable();
+    public readonly disconnected$ = this.disconnectedSubject$.asObservable();
     private socket: WebSocket | null = null;
     private reconnectDelay = RECONNECT_MIN_MS;
     private hiddenSince: number | null = null;
@@ -183,7 +195,12 @@ export class HttpTransport implements Transport {
     }
 
     public async session(): Promise<SessionInfo> {
-        return unwrap<SessionInfo>(await this.api.GET('/session'));
+        return unwrap<SessionInfo>(
+            await this.api.GET('/session', {
+                cache: 'no-store',
+                signal: AbortSignal.timeout(6000),
+            }),
+        );
     }
 
     public async checkCode(code: string): Promise<CodeCheck> {
@@ -246,10 +263,20 @@ export class HttpTransport implements Transport {
         };
         socket.onclose = (): void => {
             this.socket = null;
+            this.disconnectedSubject$.next();
             const delay = this.reconnectDelay;
             this.reconnectDelay = Math.min(delay * 2, RECONNECT_MAX_MS);
             setTimeout((): void => this.connect(), delay);
         };
+    }
+}
+
+export class HttpStatusError extends Error {
+    public constructor(
+        public readonly status: number,
+        message: string,
+    ) {
+        super(message);
     }
 }
 
@@ -260,7 +287,8 @@ function unwrap<T>(result: ApiResult): T {
     }
     // A proxy's HTML error page parses to a string, not an ErrorBody.
     const message = (result.error as Partial<ErrorBody> | undefined)?.error;
-    throw new Error(
+    throw new HttpStatusError(
+        result.response.status,
         typeof message === 'string' && message
             ? message
             : `Ошибка сервера ${result.response.status}`,

@@ -51,6 +51,10 @@ export abstract class Transport {
      */
     public abstract readonly reconnected$: Observable<void>;
 
+    /** Browser event stream closed; recheck the session before falling back to local data. */
+    public readonly disconnected$?: Observable<void>;
+    public readonly authorizationLost$?: Observable<void>;
+
     /** Calls a backend method (a method of internal/app.App) by name. */
     public abstract call<T>(method: string, args?: readonly unknown[]): Promise<T>;
 

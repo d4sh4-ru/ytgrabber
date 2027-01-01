@@ -5,7 +5,7 @@
  * aren't cached anyway.
  */
 export function bypassServiceWorker(url: string): string {
-    if (!url) {
+    if (!url || url.startsWith('blob:')) {
         return url;
     }
     return `${url}${url.includes('?') ? '&' : '?'}ngsw-bypass=1`;

@@ -119,6 +119,11 @@
         font-weight: 500;
     }
 
+    &__badge--offline {
+        color: #b7f4c8;
+        background: rgba(15, 58, 34, 0.88);
+    }
+
     // Shared: the label stays in the corner the badge doesn't take.
     &__shared {
         position: absolute;
@@ -216,5 +221,16 @@
         color: v.$text-faint;
         font-size: 12px;
         font-variant-numeric: tabular-nums;
+    }
+}
+
+.media-card__offline {
+    display: flex;
+    margin-top: 6px;
+    .btn {
+        font-size: 12px;
+        min-height: 34px;
+        padding: 4px 6px;
+        white-space: normal;
     }
 }

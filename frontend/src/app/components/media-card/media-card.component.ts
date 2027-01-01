@@ -9,6 +9,8 @@ import {
 import { model } from '../../api/models';
 import { ConnectionService } from '../../services/connection.service';
 import { Transport } from '../../api/transport';
+import { OfflineLibraryService } from '../../services/offline-library.service';
+import { NotificationService } from '../../services/notification.service';
 import {
     deviceDownloadUrl,
     meteredDownloadWarning,
@@ -58,6 +60,10 @@ export class MediaCardComponent {
     public readonly shareRequested = new EventEmitter<model.VideoRecord>();
 
     private readonly connectionService = inject(ConnectionService);
+    protected readonly offlineLibrary = inject(OfflineLibraryService);
+    private readonly notificationService = inject(NotificationService);
+    @Input() public offlineMode = false;
+    protected offlineWarning: string | null = null;
 
     /**
      * The desktop shows the file in its folder; a browser saves it to the
@@ -97,15 +103,67 @@ export class MediaCardComponent {
     }
 
     protected get thumbnailSrc(): string {
-        return bypassServiceWorker(this.item.thumbnailUrl);
+        return (
+            this.offlineLibrary.thumbnail(this.item) ||
+            (this.offlineMode ? '' : bypassServiceWorker(this.item.thumbnailUrl))
+        );
     }
 
     protected get isAudio(): boolean {
         return this.item.mediaKind === 'audio';
     }
 
+    protected get isSavedOffline(): boolean {
+        return !!this.offlineLibrary.copyFor(this.item);
+    }
+
+    protected get saveProgress(): number | null {
+        const progress = this.offlineLibrary.saving();
+        return progress?.id === this.item.id
+            ? Math.floor((progress.received / progress.total) * 100)
+            : null;
+    }
+
     protected onOpen(): void {
+        if (this.offlineMode && !this.isSavedOffline) {
+            this.notificationService.info('Этот файл доступен только при подключении к серверу');
+            return;
+        }
         this.opened.emit(this.item);
+    }
+
+    protected onOfflineSave(event: Event): void {
+        event.stopPropagation();
+        const warning = meteredDownloadWarning(this.item);
+        if (warning) {
+            this.offlineWarning = warning;
+            return;
+        }
+        void this.saveOffline();
+    }
+
+    protected async saveOffline(): Promise<void> {
+        this.offlineWarning = null;
+        try {
+            await this.offlineLibrary.save(this.item);
+            this.notificationService.info('Файл сохранён для просмотра офлайн');
+        } catch (error) {
+            this.notificationService.error(error);
+        }
+    }
+
+    protected async onOfflineRemove(event: Event): Promise<void> {
+        event.stopPropagation();
+        try {
+            await this.offlineLibrary.remove(this.item);
+        } catch (error) {
+            this.notificationService.error(error);
+        }
+    }
+
+    protected onOfflineCancel(event: Event): void {
+        event.stopPropagation();
+        this.offlineLibrary.cancelSave();
     }
 
     protected onReveal(event: Event): void {

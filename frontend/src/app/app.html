@@ -5,41 +5,43 @@
                 <span class="topbar__logo"><app-icon name="download" [size]="17" /></span>
                 <h1 class="topbar__title">YT Grabber</h1>
             </div>
-            <nav class="topbar__tabs">
-                <button
-                    type="button"
-                    class="topbar__tab"
-                    [class.topbar__tab--active]="activeTab === 'add'"
-                    (click)="setTab('add')"
-                >
-                    <app-icon class="topbar__tab-icon" name="download" />
-                    Загрузки
-                    @if (activeJobsCount > 0) {
-                        <span class="topbar__badge">{{ activeJobsCount }}</span>
-                    }
-                </button>
-                <button
-                    type="button"
-                    class="topbar__tab"
-                    [class.topbar__tab--active]="activeTab === 'library'"
-                    (click)="setTab('library')"
-                >
-                    <app-icon class="topbar__tab-icon" name="library" />
-                    Библиотека
-                </button>
-                <button
-                    type="button"
-                    class="topbar__tab"
-                    [class.topbar__tab--active]="activeTab === 'settings'"
-                    (click)="setTab('settings')"
-                >
-                    <app-icon class="topbar__tab-icon" name="sliders" />
-                    Настройки
-                    @if (missingRequiredTools.length > 0) {
-                        <span class="topbar__badge topbar__badge--warning">!</span>
-                    }
-                </button>
-            </nav>
+            @if (!offlineLibrary.offline()) {
+                <nav class="topbar__tabs">
+                    <button
+                        type="button"
+                        class="topbar__tab"
+                        [class.topbar__tab--active]="activeTab === 'add'"
+                        (click)="setTab('add')"
+                    >
+                        <app-icon class="topbar__tab-icon" name="download" />
+                        Загрузки
+                        @if (activeJobsCount > 0) {
+                            <span class="topbar__badge">{{ activeJobsCount }}</span>
+                        }
+                    </button>
+                    <button
+                        type="button"
+                        class="topbar__tab"
+                        [class.topbar__tab--active]="activeTab === 'library'"
+                        (click)="setTab('library')"
+                    >
+                        <app-icon class="topbar__tab-icon" name="library" />
+                        Библиотека
+                    </button>
+                    <button
+                        type="button"
+                        class="topbar__tab"
+                        [class.topbar__tab--active]="activeTab === 'settings'"
+                        (click)="setTab('settings')"
+                    >
+                        <app-icon class="topbar__tab-icon" name="sliders" />
+                        Настройки
+                        @if (missingRequiredTools.length > 0) {
+                            <span class="topbar__badge topbar__badge--warning">!</span>
+                        }
+                    </button>
+                </nav>
+            }
             @if (server) {
                 <div
                     class="topbar__status"
@@ -88,6 +90,33 @@
         }
         @if (isLoginRequired) {
             <app-login [isSetup]="isSetupRequired" (loggedIn)="onLoggedIn()" />
+        } @else if (offlineLibrary.offline()) {
+            <div class="banner banner--info">
+                <app-icon class="banner__icon" name="info" [size]="18" />
+                <span class="banner__text">
+                    <strong>Офлайн</strong> · Последняя синхронизация: {{ cachedAt }}. Доступны
+                    сохранённые на устройстве файлы.
+                </span>
+                <div class="banner__actions">
+                    <button class="btn" type="button" (click)="onRetryConnection()">
+                        Подключиться
+                    </button>
+                    <button
+                        class="btn btn--ghost"
+                        type="button"
+                        (click)="forgetOfflineConfirmation = true"
+                    >
+                        Удалить локальные данные
+                    </button>
+                </div>
+            </div>
+            <section class="app__section" [class.app__section--player]="isAudioBarShown">
+                <app-library
+                    [items]="library"
+                    [offlineMode]="true"
+                    (videoSelected)="onVideoSelected($event)"
+                />
+            </section>
         } @else {
             @if (startupError) {
                 <div class="banner banner--error">
@@ -270,3 +299,13 @@
 <app-video-player-modal [item]="selectedVideo" (closed)="onModalClosed()" />
 <app-audio-player-bar />
 <app-toast-host />
+
+@if (forgetOfflineConfirmation) {
+    <app-confirm-dialog
+        title="Удалить локальные данные?"
+        confirmLabel="Удалить"
+        message="С этого устройства исчезнут сохранённая библиотека, офлайн-файлы и несинхронизированные позиции. Оригиналы на сервере останутся."
+        (confirmed)="onForgetOffline()"
+        (cancelled)="forgetOfflineConfirmation = false"
+    />
+}
