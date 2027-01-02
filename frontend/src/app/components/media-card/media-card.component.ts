@@ -121,15 +121,15 @@ export class MediaCardComponent {
 
     protected get saveProgress(): number | null {
         const progress = this.offlineLibrary.saving();
-        return progress?.id === this.item.id
-            ? Math.floor((progress.received / progress.total) * 100)
+        return progress?.id === this.item.id && progress.total > 0
+            ? Math.max(0, Math.min(100, Math.floor((progress.received * 100) / progress.total)))
             : null;
     }
 
     protected get pendingProgress(): number | null {
         const pending = this.offlineLibrary.pendingFor(this.item);
         return pending && pending.size > 0
-            ? Math.min(100, Math.floor((pending.received / pending.size) * 100))
+            ? Math.max(0, Math.min(100, Math.floor((pending.received * 100) / pending.size)))
             : null;
     }
 
