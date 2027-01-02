@@ -72,7 +72,8 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
     private exportEpoch = 0;
     protected exportPreparing = false;
     protected exportError = '';
-    protected sharePending = false;
+    protected localExportUrl = '';
+    protected localExportName = '';
 
     public constructor() {
         // Snapshot/owner changes can invalidate a previously prepared file while the modal
@@ -397,7 +398,8 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
         this.preparedExport.set(null);
         this.exportPreparing = false;
         this.exportError = '';
-        this.sharePending = false;
+        this.localExportUrl = '';
+        this.localExportName = '';
     }
 
     protected async prepareLocalExport(): Promise<void> {
@@ -413,6 +415,8 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
                 this.exportError = 'Локальная копия больше недоступна.';
                 return;
             }
+            this.localExportUrl = this.offlineLibrary.localExportDownloadUrl(item, prepared);
+            this.localExportName = prepared.file.name;
             this.preparedExport.set(prepared);
         } catch (error) {
             if (epoch === this.exportEpoch)
@@ -437,60 +441,12 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
         );
     }
 
-    protected get canShareLocalFile(): boolean {
-        const prepared = this.preparedExport();
-        if (
-            !prepared ||
-            !this.localExportReady ||
-            typeof navigator.share !== 'function' ||
-            typeof navigator.canShare !== 'function'
-        )
-            return false;
-        try {
-            return navigator.canShare({ files: [prepared.file] });
-        } catch {
-            return false;
-        }
-    }
-
-    /** No await occurs before share(): the OPFS File is prepared during the error state.
-     * Sharing only the File lets the OS offer installed apps without revealing a URL. */
-    protected async shareLocalFile(): Promise<void> {
-        const prepared = this.preparedExport();
-        if (!prepared || !this.localExportReady || this.sharePending) return;
-        const epoch = this.exportEpoch;
-        if (!this.canShareLocalFile || navigator.userActivation?.isActive === false) {
-            this.exportError =
-                'Системное меню недоступно. Сохраните локальный файл или нажмите ещё раз.';
-            return;
-        }
-        this.sharePending = true;
-        this.exportError = '';
-        try {
-            await navigator.share({ files: [prepared.file] });
-        } catch (error) {
-            if (
-                epoch === this.exportEpoch &&
-                !(error instanceof DOMException && error.name === 'AbortError')
-            )
-                this.exportError =
-                    'Система не смогла открыть файл или он слишком большой. Попробуйте сохранить копию.';
-        } finally {
-            if (epoch === this.exportEpoch) {
-                this.sharePending = false;
-                this.changeDetectorRef.markForCheck();
-            }
-        }
-    }
-
-    protected saveLocalFile(): void {
-        const prepared = this.preparedExport();
-        if (!prepared || !this.item || !this.localExportReady) return;
-        this.exportError = '';
-        try {
-            this.offlineLibrary.downloadLocalExport(this.item, prepared);
-        } catch {
-            this.exportError = 'Не удалось передать файл браузеру. Попробуйте ещё раз.';
+    protected onLocalExportClick(event: MouseEvent): void {
+        // The native download link keeps the original trusted click. Never invoke
+        // navigator.share() or a media URL; recheck the owner even before DOM refresh.
+        if (!this.localExportReady || !this.localExportUrl) {
+            event.preventDefault();
+            this.exportError = 'Локальная копия больше недоступна.';
         }
     }
 }

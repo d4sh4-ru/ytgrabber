@@ -549,7 +549,7 @@ describe('OfflineLibraryService', () => {
         ).rejects.toThrow();
         await service.authorize(session('new-user'));
         expect(service.isLocalExportCurrent(playable, exported)).toBe(false);
-        expect(() => service.downloadLocalExport(playable, exported)).toThrow('недоступна');
+        expect(() => service.localExportDownloadUrl(playable, exported)).toThrow('недоступна');
     });
 
     it('does not export an absent or incomplete file and retains the copy metadata on failure', async () => {
@@ -570,26 +570,23 @@ describe('OfflineLibraryService', () => {
         );
     });
 
-    it('hands only the verified File to a local download link and revokes its capability on logout', async () => {
+    it('exports a separate octet-stream download without media navigation and revokes it on logout', async () => {
         await prepare();
         respond();
         await service.save(item());
         const playable = await service.playback(item());
         const prepared = await service.prepareLocalExport(playable);
         vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:export');
-        const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-            this: HTMLAnchorElement,
-        ) {
-            expect(this.href).toBe('blob:export');
-            expect(this.download).toBe('Test fixture.mp4');
-        });
-        service.downloadLocalExport(playable, prepared);
-        expect(click).toHaveBeenCalledTimes(1);
-        expect(URL.createObjectURL).toHaveBeenCalledWith(prepared.file);
-        expect(document.querySelector('a[href="blob:export"]')).toBeNull();
+        expect(service.localExportDownloadUrl(playable, prepared)).toBe('blob:export');
+        const blob = vi.mocked(URL.createObjectURL).mock.calls.at(-1)![0] as Blob;
+        expect(blob.type).toBe('application/octet-stream');
+        expect(blob.size).toBe(prepared.file.size);
+        expect(prepared.file.type).toBe('video/mp4');
+        const count = vi.mocked(URL.createObjectURL).mock.calls.length;
+        expect(service.localExportDownloadUrl(playable, prepared)).toBe('blob:export');
+        expect(URL.createObjectURL).toHaveBeenCalledTimes(count);
         await service.clear();
         expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:export');
         expect(service.isLocalExportCurrent(playable, prepared)).toBe(false);
-        click.mockRestore();
     });
 });

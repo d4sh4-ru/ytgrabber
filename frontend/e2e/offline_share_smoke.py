@@ -1,4 +1,4 @@
-"""Local-file sharing regression with real OPFS, PWA and an instrumented Web Share API.
+"""Local-file download regression with real OPFS and PWA; no share API.
 
 Requires a locally built ytgrabber-server, a production Angular build,
 Python Playwright + Chromium and ffmpeg. Never connects to a real ytgrabber.
@@ -71,59 +71,36 @@ try:
             if request.url.startswith(base+'/media/'):
                 media_requests.append(request.url)
         page.on('request',record_media)
-        # Chromium headless cannot show the OS share picker. Instrument that boundary,
-        # verify real File bytes and transient user activation, and let actual browser
-        # download flow run unchanged. Force the local playback URL to become unreadable.
-        page.evaluate('''() => {
+        # Force media playback failure, while permitting separate download blobs.
+        page.evaluate("""() => {
             const create = URL.createObjectURL;
             URL.createObjectURL = (blob) => {
                 const url = create.call(URL, blob);
                 if (blob.type.startsWith('video/') && !(blob instanceof File)) URL.revokeObjectURL(url);
+                if (blob.type === 'application/octet-stream') window.exportBlob = {type:blob.type,size:blob.size};
                 return url;
             };
-            window.testShareSupported=true;
-            window.testShareResult=null;
-            Object.defineProperty(navigator,'canShare',{
-                configurable:true,value:(data)=>window.testShareSupported && data.files?.[0] instanceof File
-            });
+            window.shareCalls = 0;
             Object.defineProperty(navigator,'share',{
-                configurable:true,value:async(data)=>{
-                    const activated=navigator.userActivation.isActive;
-                    const file=data.files[0];
-                    // Reading bytes here is test instrumentation only (small synthetic media).
-                    const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
-                    window.testShareResult={
-                        keys:Object.keys(data),activated,name:file.name,size:file.size,type:file.type,
-                        hash:Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
-                    };
-                }
+                configurable:true,value:async()=>{ window.shareCalls++; throw new Error('unexpected share'); }
             });
-        }''')
+            Object.defineProperty(navigator,'canShare',{configurable:true,value:()=>true});
+        }""")
         page.get_by_role('button',name='Открыть: Synthetic clip 1',exact=True).click()
         expect(page.get_by_text('Не удалось воспроизвести локальную копию.',exact=False)).to_be_visible(timeout=15000)
-        share=page.get_by_role('button',name='Открыть в другом приложении',exact=True)
-        expect(share).to_be_visible(timeout=15000)
-        share.click()
-        page.wait_for_function('window.testShareResult !== null',timeout=15000)
-        result=page.evaluate('window.testShareResult')
+        save=page.get_by_role('link',name='Сохранить в Файлы',exact=True)
+        expect(save).to_be_visible(timeout=15000)
+        expect(page.get_by_role('button',name='Открыть в другом приложении')).to_have_count(0)
+        expect(page.get_by_role('button',name='Проверить совместимость на сервере')).to_have_count(0)
         original=root/'media'/'fixture.mp4'
         expected_hash=hashlib.sha256(original.read_bytes()).hexdigest()
-        assert result=={'keys':['files'],'activated':True,'name':'Synthetic clip 1.mp4',
-                        'size':original.stat().st_size,'type':'video/mp4','hash':expected_hash},result
-        print('FILE-ONLY SHARE: REAL OPFS BYTES + USER ACTIVATION',flush=True)
-        expect(page.get_by_role('button',name='Проверить совместимость на сервере')).to_have_count(0)
-        page.locator('app-video-player-modal').get_by_role('button',name='Закрыть').click()
-        # Browser canShare rejects this file: show only download fallback.
-        page.evaluate('window.testShareSupported=false')
-        page.get_by_role('button',name='Открыть: Synthetic clip 1',exact=True).click()
-        save=page.get_by_role('button',name='Скачать локальную копию',exact=True)
-        expect(save).to_be_visible(timeout=15000)
-        expect(share).to_have_count(0)
+        assert page.evaluate('window.exportBlob') == {'type':'application/octet-stream','size':original.stat().st_size}
         with page.expect_download(timeout=15000) as received:
             save.click()
         download=received.value
         assert download.suggested_filename=='Synthetic clip 1.mp4',download.suggested_filename
         assert hashlib.sha256(pathlib.Path(download.path()).read_bytes()).hexdigest()==expected_hash
+        assert page.evaluate('window.shareCalls') == 0
         assert media_requests == [],media_requests
         page.locator('app-video-player-modal').get_by_role('button',name='Закрыть').click()
         expect(card.get_by_text('Офлайн',exact=True)).to_be_visible()
