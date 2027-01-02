@@ -16,10 +16,7 @@ describe('VideoPlayerModalComponent', () => {
     let offline = signal(false);
     let prepared: LocalMediaExport;
     let share: ReturnType<typeof vi.fn>;
-    let canShare: ReturnType<typeof vi.fn>;
     let shareBefore: PropertyDescriptor | undefined;
-    let canShareBefore: PropertyDescriptor | undefined;
-    let activationBefore: PropertyDescriptor | undefined;
 
     beforeEach(async () => {
         transport = new FakeTransport();
@@ -30,20 +27,12 @@ describe('VideoPlayerModalComponent', () => {
             playbackUrl: 'blob:fixture',
         };
         preparation = vi.fn().mockResolvedValue(prepared);
-        download = vi.fn();
+        download = vi.fn().mockReturnValue('blob:download');
         current = signal(true);
         offline = signal(false);
         share = vi.fn().mockResolvedValue(undefined);
-        canShare = vi.fn().mockReturnValue(true);
         shareBefore = Object.getOwnPropertyDescriptor(navigator, 'share');
-        canShareBefore = Object.getOwnPropertyDescriptor(navigator, 'canShare');
-        activationBefore = Object.getOwnPropertyDescriptor(navigator, 'userActivation');
         Object.defineProperty(navigator, 'share', { configurable: true, value: share });
-        Object.defineProperty(navigator, 'canShare', { configurable: true, value: canShare });
-        Object.defineProperty(navigator, 'userActivation', {
-            configurable: true,
-            value: { isActive: true },
-        });
         fallbackUrl = signal('');
         fallback = vi.fn(() => fallbackUrl());
         await TestBed.configureTestingModule({
@@ -57,7 +46,7 @@ describe('VideoPlayerModalComponent', () => {
                         offline,
                         prepareLocalExport: preparation,
                         isLocalExportCurrent: () => current(),
-                        downloadLocalExport: download,
+                        localExportDownloadUrl: download,
                     },
                 },
             ],
@@ -65,11 +54,7 @@ describe('VideoPlayerModalComponent', () => {
     });
 
     afterEach(() => {
-        for (const [name, descriptor] of [
-            ['share', shareBefore],
-            ['canShare', canShareBefore],
-            ['userActivation', activationBefore],
-        ] as const) {
+        for (const [name, descriptor] of [['share', shareBefore]] as const) {
             if (descriptor) Object.defineProperty(navigator, name, descriptor);
             else Reflect.deleteProperty(navigator, name);
         }
@@ -203,71 +188,66 @@ describe('VideoPlayerModalComponent', () => {
         );
     }
 
+    function exportLink(element: HTMLElement): HTMLAnchorElement | null {
+        return element.querySelector('a[download="clip.mp4"]');
+    }
+
     async function failLocalAndPrepare() {
         const rendered = render('blob:fixture');
         rendered.video.dispatchEvent(new Event('error'));
         rendered.fixture.detectChanges();
         await vi.waitFor(() => {
             rendered.fixture.detectChanges();
-            expect(action(rendered.element, 'Скачать локальную копию')).toBeDefined();
+            expect(exportLink(rendered.element)).not.toBeNull();
         });
         return rendered;
     }
 
-    it('prepares before the click and shares just the File synchronously in user activation', async () => {
-        const { fixture, element } = await failLocalAndPrepare();
-        expect(preparation).toHaveBeenCalledTimes(1);
-        expect(share).not.toHaveBeenCalled();
-        action(element, 'Открыть в другом приложении')!.click();
-        // Inspect immediately, before any async tick can consume transient activation.
-        expect(share).toHaveBeenCalledExactlyOnceWith({ files: [prepared.file] });
-        expect(canShare).toHaveBeenCalledWith({ files: [prepared.file] });
-        await fixture.whenStable();
-        expect(download).not.toHaveBeenCalled();
-    });
-
-    it('uses the download fallback when sharing this exact file is unsupported', async () => {
-        canShare.mockReturnValue(false);
+    it('exposes an actual download link for the local bytes and never invokes Web Share', async () => {
         const { element } = await failLocalAndPrepare();
-        expect(action(element, 'Открыть в другом приложении')).toBeUndefined();
-        action(element, 'Скачать локальную копию')!.click();
+        expect(preparation).toHaveBeenCalledTimes(1);
         expect(download).toHaveBeenCalledWith(
             expect.objectContaining({ mediaUrl: 'blob:fixture' }),
             prepared,
         );
+        const link = exportLink(element)!;
+        expect(link.textContent).toContain('Сохранить в Файлы');
+        expect(link.getAttribute('href')).toBe('blob:download');
+        expect(action(element, 'Открыть в другом приложении')).toBeUndefined();
+        const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+        expect(link.dispatchEvent(click)).toBe(true);
         expect(share).not.toHaveBeenCalled();
     });
 
-    it('does not open a share sheet without transient activation or after revocation', async () => {
+    it('blocks an obsolete download link synchronously after revocation', async () => {
         const { fixture, element } = await failLocalAndPrepare();
-        const button = action(element, 'Открыть в другом приложении')!;
-        Object.defineProperty(navigator, 'userActivation', {
-            configurable: true,
-            value: { isActive: false },
-        });
-        button.click();
-        expect(share).not.toHaveBeenCalled();
+        const link = exportLink(element)!;
         current.set(false);
-        button.click();
-        expect(share).not.toHaveBeenCalled();
+        const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+        expect(link.dispatchEvent(click)).toBe(false);
+        expect(click.defaultPrevented).toBe(true);
         fixture.detectChanges();
-        expect(action(element, 'Скачать локальную копию')).toBeUndefined();
+        expect(exportLink(element)).toBeNull();
+        expect(share).not.toHaveBeenCalled();
     });
 
-    it('dismisses system cancellation and exposes the fallback if the platform rejects sharing', async () => {
-        share.mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'));
-        const { fixture, element } = await failLocalAndPrepare();
-        action(element, 'Открыть в другом приложении')!.click();
-        await fixture.whenStable();
-        fixture.detectChanges();
-        expect(element.textContent).not.toContain('Система не смогла');
-        share.mockRejectedValueOnce(new DOMException('rejected', 'NotAllowedError'));
-        action(element, 'Открыть в другом приложении')!.click();
+    it('shows a retry if the download URL cannot be prepared', async () => {
+        download.mockImplementationOnce(() => {
+            throw new Error('Экспорт недоступен');
+        });
+        const { fixture, element, video } = render('blob:fixture');
+        video.dispatchEvent(new Event('error'));
         await vi.waitFor(() => {
             fixture.detectChanges();
-            expect(element.textContent).toContain('Система не смогла открыть файл');
+            expect(element.textContent).toContain('Экспорт недоступен');
         });
-        expect(action(element, 'Скачать локальную копию')).toBeDefined();
+        expect(exportLink(element)).toBeNull();
+        action(element, 'Повторить подготовку файла')!.click();
+        await vi.waitFor(() => {
+            fixture.detectChanges();
+            expect(exportLink(element)).not.toBeNull();
+        });
+        expect(share).not.toHaveBeenCalled();
     });
 
     it('discards an in-flight preparation after closing or changing the modal item', async () => {
@@ -287,7 +267,7 @@ describe('VideoPlayerModalComponent', () => {
         finish(prepared);
         await fixture.whenStable();
         fixture.detectChanges();
-        expect(action(element, 'Открыть в другом приложении')).toBeUndefined();
+        expect(exportLink(element)).toBeNull();
         expect(download).not.toHaveBeenCalled();
         expect(share).not.toHaveBeenCalled();
     });

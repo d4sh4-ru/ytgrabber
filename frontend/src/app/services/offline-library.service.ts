@@ -778,9 +778,7 @@ export class OfflineLibraryService {
         for (const key of [
             'media:' + copy.fileName,
             'cover:' + copy.fileName,
-            ...Array.from(this.urls.keys()).filter((value) =>
-                value.startsWith('export:' + copy.fileName + ':'),
-            ),
+            'export:' + copy.fileName,
         ]) {
             const url = this.urls.get(key);
             if (url) URL.revokeObjectURL(url);
@@ -882,8 +880,8 @@ export class OfflineLibraryService {
         return { record, copy };
     }
 
-    /** Do the asynchronous OPFS lookup before the user's share click: navigator.share needs
-     * fresh transient activation. The File wrapper preserves bytes without arrayBuffer(). */
+    /** Prepare the complete local file before the user clicks the download link.
+     * The File wrapper preserves bytes without arrayBuffer(). */
     public async prepareLocalExport(item: model.VideoRecord): Promise<LocalMediaExport> {
         const owner = this.requireOwner();
         const current = this.currentPlaybackCopy(item);
@@ -923,7 +921,7 @@ export class OfflineLibraryService {
         };
     }
 
-    /** Checked synchronously directly before opening the system share/download UI. */
+    /** Checked synchronously directly before opening the browser download UI. */
     public isLocalExportCurrent(item: model.VideoRecord, prepared: LocalMediaExport): boolean {
         const current = this.currentPlaybackCopy(item);
         return (
@@ -935,31 +933,19 @@ export class OfflineLibraryService {
         );
     }
 
-    /** A browser may save or open the file, but cannot address another app's filesystem.
-     * Keep the download URL separate from the playback URL; logout revokes both. */
-    public downloadLocalExport(item: model.VideoRecord, prepared: LocalMediaExport): void {
+    /** Use a separate, non-playable download blob instead of a media navigation.
+     * The browser chooses the destination; web apps cannot write to iOS Files directly.
+     * Keep one URL per complete copy until removal/logout (no premature timeout). */
+    public localExportDownloadUrl(item: model.VideoRecord, prepared: LocalMediaExport): string {
         if (!this.isLocalExportCurrent(item, prepared))
             throw new Error('Локальная копия недоступна.');
-        const key = 'export:' + prepared.copyName + ':' + crypto.randomUUID();
-        const url = URL.createObjectURL(prepared.file);
+        const key = 'export:' + prepared.copyName;
+        const existing = this.urls.get(key);
+        if (existing) return existing;
+        const blob = prepared.file.slice(0, prepared.file.size, 'application/octet-stream');
+        const url = URL.createObjectURL(blob);
         this.urls.set(key, url);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = prepared.file.name;
-        link.hidden = true;
-        document.body.append(link);
-        try {
-            link.click();
-        } finally {
-            link.remove();
-            // The browser may start reading asynchronously. This URL is also revoked on
-            // logout or copy removal, and the OS keeps ownership once it accepts a file.
-            window.setTimeout(() => {
-                if (this.urls.get(key) !== url) return;
-                URL.revokeObjectURL(url);
-                this.urls.delete(key);
-            }, 60000);
-        }
+        return url;
     }
 
     /** Keep offline changes separately from the last server snapshot. */
