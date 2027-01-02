@@ -116,6 +116,48 @@ describe('MediaCardComponent', () => {
         expect(element.querySelector('.media-card__actions')).toBeNull();
     });
 
+    it('updates the visible ring from live transfer signals, including zero and completion', async () => {
+        const offline = TestBed.inject(OfflineLibraryService);
+        vi.spyOn(offline, 'active', 'get').mockReturnValue(true);
+        const fixture = TestBed.createComponent(MediaCardComponent);
+        fixture.componentRef.setInput(
+            'item',
+            model.VideoRecord.createFrom({ id: 'v', title: 'clip', mediaKind: 'video' }),
+        );
+        fixture.autoDetectChanges();
+        const element = fixture.nativeElement as HTMLElement;
+        const ring = () => element.querySelector<HTMLElement>('[role="progressbar"]');
+        const offset = () =>
+            element.querySelector('.media-card__progress-ring')?.getAttribute('stroke-dashoffset');
+
+        expect(ring()).toBeNull();
+        offline.saving.set({ id: 'other', received: 25, total: 100 });
+        await fixture.whenStable();
+        expect(ring()).toBeNull();
+
+        offline.saving.set({ id: 'v', received: 0, total: 100 });
+        await fixture.whenStable();
+        expect(ring()?.getAttribute('aria-valuenow')).toBe('0');
+        expect(offset()).toBe('100');
+        expect(ring()?.textContent).toContain('Загрузка');
+        expect(element.querySelector('.media-card__play')).toBeNull();
+
+        offline.saving.set({ id: 'v', received: 57, total: 100 });
+        await fixture.whenStable();
+        expect(ring()?.getAttribute('aria-valuenow')).toBe('57');
+        expect(offset()).toBe('43');
+
+        offline.saving.set({ id: 'v', received: 100, total: 100 });
+        await fixture.whenStable();
+        expect(ring()?.getAttribute('aria-valuenow')).toBe('100');
+        expect(ring()?.textContent).toContain('Запись');
+        expect(element.querySelector('.media-card__badge--offline')).toBeNull();
+
+        offline.saving.set(null);
+        await fixture.whenStable();
+        expect(ring()).toBeNull();
+    });
+
     it('offers unfinished downloads for resume and discard, never offline playback', async () => {
         const offline = TestBed.inject(OfflineLibraryService);
         const info = vi
@@ -147,7 +189,13 @@ describe('MediaCardComponent', () => {
         fixture.componentInstance.opened.subscribe(opened);
         fixture.detectChanges();
         const element = fixture.nativeElement as HTMLElement;
-        expect(element.querySelector('.media-card__progress')?.textContent).toContain('25%');
+        const progress = element.querySelector('[role="progressbar"]');
+        expect(progress?.textContent).toContain('25%');
+        expect(progress?.getAttribute('aria-valuetext')).toBe('Пауза · 25%');
+        expect(progress?.classList.contains('media-card__progress--paused')).toBe(true);
+        expect(
+            element.querySelector('.media-card__progress-ring')?.getAttribute('stroke-dashoffset'),
+        ).toBe('75');
         expect(element.querySelector('.media-card__badge')?.textContent).toContain('Не загружено');
         element.querySelector<HTMLButtonElement>('.media-card__open')!.click();
         expect(opened).not.toHaveBeenCalled();

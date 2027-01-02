@@ -109,6 +109,11 @@ with tempfile.TemporaryDirectory(prefix='ytg-resume-') as tmp:
                 dialog=page.get_by_role('dialog',name='Действия: Resume fixture')
                 menu.click()
                 dialog.get_by_role('button',name='Сохранить офлайн',exact=True).click()
+                progress=page.get_by_role('progressbar',name='Офлайн-загрузка: Resume fixture')
+                expect(progress).to_be_visible(timeout=5000)
+                assert not dialog.is_visible()
+                page.wait_for_function("Number(document.querySelector('.media-card__progress').getAttribute('aria-valuenow')) > 0")
+                first_percent=int(progress.get_attribute('aria-valuenow'))
                 read_snapshot="""async () => {
                     const owner = JSON.parse(localStorage.getItem('ytgrabber.offline.owner.v1'));
                     return await new Promise((resolve,reject) => {
@@ -135,6 +140,9 @@ with tempfile.TemporaryDirectory(prefix='ytg-resume-') as tmp:
                     raise AssertionError(('no durable checkpoint',snap,page.locator('body').inner_text()[-1000:]))
                 snap=wait_checkpoint()
                 assert not snap['copies']
+                expect(progress).to_be_visible()
+                assert int(progress.get_attribute('aria-valuenow'))>first_percent
+                assert progress.evaluate("el=>getComputedStyle(el).pointerEvents")=='none'
                 print('CHECKPOINT',snap['partials'][0]['received'],flush=True)
                 # Hard navigation destroys the JS instance. Explicit resume in new instance:
                 page.reload(wait_until='domcontentloaded',timeout=30000)
@@ -144,6 +152,10 @@ with tempfile.TemporaryDirectory(prefix='ytg-resume-') as tmp:
                 pending=snap['partials'][0]
                 assert 0<pending['received']<size and not snap['copies']
                 print('AFTER RELOAD',pending['received'],flush=True)
+                expect(progress).to_be_visible(timeout=10000)
+                expect(progress).to_have_attribute('aria-valuenow', str(pending['received']*100//size))
+                expect(progress).to_contain_text('Пауза')
+                assert progress.locator('.media-card__progress-ring').get_attribute('stroke-dashoffset')==str(100-pending['received']*100//size)
                 expect(page.locator('app-media-card .media-card__badge--offline')).to_have_count(0)
                 requests=[]
                 responses=[]
@@ -152,6 +164,7 @@ with tempfile.TemporaryDirectory(prefix='ytg-resume-') as tmp:
                 menu.click()
                 dialog.get_by_role('button',name='Продолжить загрузку',exact=False).click()
                 expect(page.locator('app-media-card .media-card__badge--offline')).to_be_visible(timeout=30000)
+                expect(progress).to_have_count(0)
                 assert f"bytes={pending['received']}-" in requests,requests
                 assert 206 in responses,responses
                 snap=page.evaluate(read_snapshot)
