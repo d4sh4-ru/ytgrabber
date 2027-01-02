@@ -40,6 +40,15 @@ export function isNetworkFailure(error: unknown): boolean {
     );
 }
 
+/** Prepared file remains a browser-local, account-bound capability until it is handed to
+ * the platform download/share UI by an explicit user gesture. */
+export interface LocalMediaExport {
+    file: File;
+    owner: OfflineOwner;
+    copyName: string;
+    playbackUrl: string;
+}
+
 @Injectable({ providedIn: 'root' })
 export class OfflineLibraryService {
     private readonly transport = inject(Transport);
@@ -766,7 +775,13 @@ export class OfflineLibraryService {
         owner: OfflineOwner,
         copy: Pick<OfflineCopy, 'fileName'>,
     ): Promise<void> {
-        for (const key of ['media:', 'cover:'].map((prefix) => prefix + copy.fileName)) {
+        for (const key of [
+            'media:' + copy.fileName,
+            'cover:' + copy.fileName,
+            ...Array.from(this.urls.keys()).filter((value) =>
+                value.startsWith('export:' + copy.fileName + ':'),
+            ),
+        ]) {
             const url = this.urls.get(key);
             if (url) URL.revokeObjectURL(url);
             this.urls.delete(key);
@@ -845,13 +860,15 @@ export class OfflineLibraryService {
     /** A local player may retry the exact server source once, never a partial or a stale owner's
      * blob URL. Only a blob URL issued by this generation for the matching complete copy qualifies. */
     public serverFallbackFor(item: model.VideoRecord): string {
-        if (
-            !this.active ||
-            this.offline() ||
-            !navigator.onLine ||
-            !item.mediaUrl.startsWith('blob:')
-        )
-            return '';
+        if (this.offline() || !navigator.onLine) return '';
+        const current = this.currentPlaybackCopy(item);
+        return current ? localMediaUrl(current.record.mediaUrl) : '';
+    }
+
+    private currentPlaybackCopy(
+        item: model.VideoRecord,
+    ): { record: model.VideoRecord; copy: OfflineCopy } | undefined {
+        if (!this.active || !item.mediaUrl.startsWith('blob:')) return;
         const record = this.snapshot()?.items.find(
             (entry) =>
                 entry.id === item.id &&
@@ -859,10 +876,90 @@ export class OfflineLibraryService {
                 entry.sizeBytes === item.sizeBytes &&
                 !entry.fileMissing,
         );
-        if (!record) return '';
+        if (!record) return;
         const copy = this.copyFor(record);
-        if (!copy || this.urls.get('media:' + copy.fileName) !== item.mediaUrl) return '';
-        return localMediaUrl(record.mediaUrl);
+        if (!copy || this.urls.get('media:' + copy.fileName) !== item.mediaUrl) return;
+        return { record, copy };
+    }
+
+    /** Do the asynchronous OPFS lookup before the user's share click: navigator.share needs
+     * fresh transient activation. The File wrapper preserves bytes without arrayBuffer(). */
+    public async prepareLocalExport(item: model.VideoRecord): Promise<LocalMediaExport> {
+        const owner = this.requireOwner();
+        const current = this.currentPlaybackCopy(item);
+        if (!current) throw new Error('Готовая локальная копия недоступна.');
+        const { copy, record } = current;
+        let file: File;
+        try {
+            file = await (
+                await (await mediaDirectory(owner)).getFileHandle(copy.fileName)
+            ).getFile();
+        } catch {
+            throw new Error(
+                'Не удалось прочитать локальный файл. Попробуйте сохранить копию заново.',
+            );
+        }
+        this.assertOwner(owner);
+        if (
+            file.size !== copy.size ||
+            this.currentPlaybackCopy(item)?.copy.fileName !== copy.fileName
+        )
+            throw new Error('Локальная копия отсутствует, изменилась или неполная.');
+        // Keep the extension of the downloaded media, not a path or a guessed codec.
+        const extension = /\.[a-z0-9]{1,8}$/i.exec(copy.fileName)?.[0] ?? '.bin';
+        const title =
+            Array.from(record.title.replace(/[\x00-\x1f\x7f/\\<>:"|?*]/g, '_').trim())
+                .slice(0, 100)
+                .join('')
+                .replace(/^[. ]+|[. ]+$/g, '') || 'Видео';
+        return {
+            file: new File([file], title + extension, {
+                type: copy.mime,
+                lastModified: file.lastModified,
+            }),
+            owner: { ...owner },
+            copyName: copy.fileName,
+            playbackUrl: item.mediaUrl,
+        };
+    }
+
+    /** Checked synchronously directly before opening the system share/download UI. */
+    public isLocalExportCurrent(item: model.VideoRecord, prepared: LocalMediaExport): boolean {
+        const current = this.currentPlaybackCopy(item);
+        return (
+            !!current &&
+            sameOwner(this.owner, prepared.owner) &&
+            current.copy.fileName === prepared.copyName &&
+            prepared.file.size === current.copy.size &&
+            item.mediaUrl === prepared.playbackUrl
+        );
+    }
+
+    /** A browser may save or open the file, but cannot address another app's filesystem.
+     * Keep the download URL separate from the playback URL; logout revokes both. */
+    public downloadLocalExport(item: model.VideoRecord, prepared: LocalMediaExport): void {
+        if (!this.isLocalExportCurrent(item, prepared))
+            throw new Error('Локальная копия недоступна.');
+        const key = 'export:' + prepared.copyName + ':' + crypto.randomUUID();
+        const url = URL.createObjectURL(prepared.file);
+        this.urls.set(key, url);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = prepared.file.name;
+        link.hidden = true;
+        document.body.append(link);
+        try {
+            link.click();
+        } finally {
+            link.remove();
+            // The browser may start reading asynchronously. This URL is also revoked on
+            // logout or copy removal, and the OS keeps ownership once it accepts a file.
+            window.setTimeout(() => {
+                if (this.urls.get(key) !== url) return;
+                URL.revokeObjectURL(url);
+                this.urls.delete(key);
+            }, 60000);
+        }
     }
 
     /** Keep offline changes separately from the last server snapshot. */

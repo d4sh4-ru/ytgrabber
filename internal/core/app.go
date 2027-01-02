@@ -107,7 +107,10 @@ type App struct {
 	cancels  map[string]context.CancelCauseFunc
 	running  int
 
-	workers sync.WaitGroup
+	workers       sync.WaitGroup
+	compatProbeMu sync.Mutex
+	compatActive  *compatibilityTask          // protected by mu
+	compatJobs    map[string]CompatibilityJob // protected by mu
 }
 
 // UserID says whose data a call is about. The desktop has a single local
@@ -299,6 +302,9 @@ func (a *App) stopAllDownloads(cause error) {
 	a.queue = nil
 	for _, cancel := range a.cancels {
 		cancel(cause)
+	}
+	if a.compatActive != nil {
+		a.compatActive.cancel()
 	}
 	a.mu.Unlock()
 

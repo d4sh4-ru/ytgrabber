@@ -252,7 +252,7 @@ func (a *App) schedule() {
 // scheduleLocked does schedule's work under a.mu and returns the queued
 // jobs whose WaitingFor changed, to publish once the lock is released.
 func (a *App) scheduleLocked() []model.DownloadJob {
-	if a.shuttingDown.Load() {
+	if a.shuttingDown.Load() || a.compatActive != nil {
 		return nil
 	}
 

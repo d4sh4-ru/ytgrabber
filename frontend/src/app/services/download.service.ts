@@ -49,6 +49,11 @@ export class DownloadService {
         return this.transport.call<void>('RetryJob', [id, useAccount]);
     }
 
+    /** A local request completed; reload even if the server event stream is unavailable. */
+    public notifyLibraryChanged(): void {
+        this.libraryChangedHere$.next();
+    }
+
     public getLibrary(): Promise<model.VideoRecord[]> {
         return this.transport.call<model.VideoRecord[]>('GetLibrary');
     }

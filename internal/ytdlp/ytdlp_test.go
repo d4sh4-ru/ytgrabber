@@ -268,3 +268,41 @@ func TestFindByID(t *testing.T) {
 		t.Errorf("TitleFromFilename without id = %q", got)
 	}
 }
+
+func TestVideoQualityFormatPreferences(t *testing.T) {
+	value := func(args []string, name string) string {
+		if i := slices.Index(args, name); i >= 0 && i < len(args)-1 {
+			return args[i+1]
+		}
+		return ""
+	}
+	for quality, selector := range map[string]string{
+		"720p":  "bv*[height<=720]+ba/b[height<=720]",
+		"1080p": "bv*[height<=1080]+ba/b[height<=1080]",
+		"best":  "bv*+ba/b",
+	} {
+		t.Run(quality, func(t *testing.T) {
+			args := BuildArgs("https://example.invalid/v", quality, t.TempDir(), "", "", "")
+			if got := value(args, "-f"); got != selector {
+				t.Errorf("format selector = %q; want %q", got, selector)
+			}
+			if got := value(args, "--format-sort"); got != "res,lang,vcodec:avc,acodec:aac,ext:mp4:m4a" {
+				t.Errorf("resolution must precede compatibility preferences: %q", got)
+			}
+			if got := value(args, "--merge-output-format"); got != "mp4" {
+				t.Errorf("merge container = %q", got)
+			}
+			for _, forbidden := range []string{"--recode-video", "--remux-video", "--format-sort-force", "-x"} {
+				if slices.Contains(args, forbidden) {
+					t.Errorf("unexpected option %q", forbidden)
+				}
+			}
+		})
+	}
+
+	args := BuildArgs("https://example.invalid/v", "audio", t.TempDir(), "", "", "")
+	if value(args, "-f") != "ba/b" || value(args, "--audio-format") != "mp3" ||
+		!slices.Contains(args, "-x") || slices.Contains(args, "--format-sort") {
+		t.Errorf("audio quality changed: %q", args)
+	}
+}

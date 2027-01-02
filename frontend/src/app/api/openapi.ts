@@ -248,6 +248,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    '/library/{id}/compatibility': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Проверить контейнер и кодеки видео */
+        get: operations['getLibraryIdCompatibility'];
+        put?: never;
+        /** Подготовить совместимый MP4 с заменой после проверки */
+        post: operations['postLibraryIdCompatibility'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/library/{id}/compatibility/job': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Состояние подготовки видео */
+        get: operations['getLibraryIdCompatibilityJob'];
+        put?: never;
+        post?: never;
+        /** Отменить подготовку видео */
+        delete: operations['deleteLibraryIdCompatibilityJob'];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     '/library/{id}/position': {
         parameters: {
             query?: never;
@@ -597,6 +633,14 @@ export interface components {
             startupError: string;
             version: string;
         };
+        'core.CompatibilityJob': {
+            changed: boolean;
+            error?: string;
+            /** @enum {string} */
+            state: 'idle' | 'running' | 'done' | 'error' | 'canceled';
+            videoId: string;
+            warning?: string;
+        };
         'core.Settings': {
             autoCheckUpdates: boolean;
             downloadsDir: string;
@@ -605,6 +649,18 @@ export interface components {
             prereleaseUpdates: boolean;
             proxy: string;
             ytDlpPath: string;
+        };
+        'media.Compatibility': {
+            audioCodec: string;
+            canConvert: boolean;
+            compatible: boolean;
+            durationSeconds: number;
+            format: string;
+            pixelFormat: string;
+            reason: string;
+            revision: string;
+            sizeBytes: number;
+            videoCodec: string;
         };
         'model.Account': {
             browser: string;
@@ -1481,6 +1537,232 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Ошибка; текст для пользователя */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+            /** @description Нужен вход */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+            /** @description Нет такой записи (или она другого пользователя) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
+    getLibraryIdCompatibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['media.Compatibility'];
+                };
+            };
+            /** @description Ошибка; текст для пользователя */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+            /** @description Нужен вход */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+            /** @description Нет такой записи (или она другого пользователя) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
+    postLibraryIdCompatibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': {
+                    revision: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['core.CompatibilityJob'];
+                };
+            };
+            /** @description Ошибка; текст для пользователя */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+            /** @description Нужен вход */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+            /** @description Нет такой записи (или она другого пользователя) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
+    getLibraryIdCompatibilityJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['core.CompatibilityJob'];
+                };
+            };
+            /** @description Ошибка; текст для пользователя */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+            /** @description Нужен вход */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+            /** @description Нет такой записи (или она другого пользователя) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
+    deleteLibraryIdCompatibilityJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['core.CompatibilityJob'];
+                };
             };
             /** @description Ошибка; текст для пользователя */
             400: {

@@ -1,0 +1,46 @@
+@use '../../../styles/variables' as v;
+
+.compatibility {
+    width: min(440px, calc(100vw - 32px));
+    max-height: 85dvh;
+    overflow: auto;
+    border-radius: 12px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: v.$bg-surface;
+    color: v.$text-primary;
+
+    &__head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    &__title {
+        overflow-wrap: anywhere;
+        color: v.$text-secondary;
+    }
+
+    &__details {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 6px 12px;
+        margin: 0;
+        font-size: 13px;
+
+        dt {
+            color: v.$text-secondary;
+        }
+        dd {
+            margin: 0;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    &__error {
+        color: v.$error;
+    }
+}

@@ -23,6 +23,8 @@ func (a *App) GetLibrary(user UserID) ([]*model.VideoRecord, error) {
 		return []*model.VideoRecord{}, err
 	}
 
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	videos, err := a.db.LoadVideos(string(user))
 	if err != nil {
 		return []*model.VideoRecord{}, fmt.Errorf("не удалось загрузить библиотеку: %w", err)
@@ -74,9 +76,22 @@ func (a *App) DeleteVideo(user UserID, id string, deleteFiles bool) error {
 		return err
 	}
 
+	a.mu.Lock()
+	err := a.deleteVideoLocked(user, id, deleteFiles)
+	a.mu.Unlock()
+	if err == nil {
+		a.publishTo(user, "library-changed")
+	}
+	return err
+}
+
+func (a *App) deleteVideoLocked(user UserID, id string, deleteFiles bool) error {
 	video, err := a.db.GetVideo(string(user), id)
 	if err != nil {
 		return err
+	}
+	if a.compatActive != nil && a.compatActive.user == user && a.compatActive.videoID == id {
+		return ErrCompatibilityBusy
 	}
 
 	if err := a.db.DeleteVideo(string(user), id); err != nil {
@@ -95,7 +110,7 @@ func (a *App) DeleteVideo(user UserID, id string, deleteFiles bool) error {
 		}
 	}
 
-	a.publishTo(user, "library-changed")
+	delete(a.compatJobs, compatibilityKey(user, id))
 	return nil
 }
 

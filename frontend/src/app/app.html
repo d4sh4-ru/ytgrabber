@@ -115,6 +115,7 @@
                     [items]="library"
                     [offlineMode]="true"
                     (videoSelected)="onVideoSelected($event)"
+                    (compatibilityRequested)="onCompatibilityRequested($event)"
                 />
             </section>
         } @else {
@@ -283,6 +284,7 @@
                             <app-library
                                 [items]="library"
                                 (videoSelected)="onVideoSelected($event)"
+                                (compatibilityRequested)="onCompatibilityRequested($event)"
                                 (addRequested)="setTab('add')"
                             />
                         }
@@ -296,7 +298,14 @@
     </main>
 </div>
 
-<app-video-player-modal [item]="selectedVideo" (closed)="onModalClosed()" />
+<app-video-player-modal
+    [item]="selectedVideo"
+    (closed)="onModalClosed()"
+    (compatibilityRequested)="onCompatibilityRequested($event)"
+/>
+@if (compatibilityVideo && !offlineLibrary.offline() && !isLoginRequired) {
+    <app-compatibility-dialog [video]="compatibilityVideo" (closed)="compatibilityVideo = null" />
+}
 <app-audio-player-bar />
 <app-toast-host />
 

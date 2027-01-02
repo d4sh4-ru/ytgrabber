@@ -71,6 +71,17 @@ const CALLS: Readonly<Record<string, Call>> = {
     RemoveJob: (api, args) => api.DELETE('/jobs/{id}', { params: idOf(args) }),
 
     GetLibrary: (api) => api.GET('/library'),
+    InspectCompatibility: (api, args) =>
+        api.GET('/library/{id}/compatibility', { params: idOf(args), cache: 'no-store' }),
+    StartCompatibility: (api, args) =>
+        api.POST('/library/{id}/compatibility', {
+            params: idOf(args),
+            body: { revision: String(args[1]) },
+        }),
+    GetCompatibilityJob: (api, args) =>
+        api.GET('/library/{id}/compatibility/job', { params: idOf(args), cache: 'no-store' }),
+    CancelCompatibilityJob: (api, args) =>
+        api.DELETE('/library/{id}/compatibility/job', { params: idOf(args) }),
     // The server always deletes the files too.
     DeleteVideo: (api, args) => api.DELETE('/library/{id}', { params: idOf(args) }),
     SavePlaybackPosition: (api, args) =>

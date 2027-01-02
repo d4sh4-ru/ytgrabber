@@ -3,6 +3,7 @@ import {
     ChangeDetectorRef,
     Component,
     ElementRef,
+    effect,
     EventEmitter,
     HostListener,
     inject,
@@ -10,6 +11,7 @@ import {
     OnChanges,
     OnDestroy,
     SimpleChanges,
+    signal,
     Output,
     ViewChild,
 } from '@angular/core';
@@ -20,7 +22,7 @@ import { ConfirmDialogComponent } from '../confirm-dialog/confirm-dialog.compone
 import { IconComponent } from '../icon/icon.component';
 import { MediaSessionService } from '../../services/media-session.service';
 import { PlaybackService } from '../../services/playback.service';
-import { OfflineLibraryService } from '../../services/offline-library.service';
+import { LocalMediaExport, OfflineLibraryService } from '../../services/offline-library.service';
 import {
     deviceDownloadUrl,
     meteredDownloadWarning,
@@ -66,12 +68,36 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
     private readonly offlineLibrary = inject(OfflineLibraryService);
     private serverFallback: string | null = null;
     private fallbackPosition: number | null = null;
+    private readonly preparedExport = signal<LocalMediaExport | null>(null);
+    private exportEpoch = 0;
+    protected exportPreparing = false;
+    protected exportError = '';
+    protected sharePending = false;
+
+    public constructor() {
+        // Snapshot/owner changes can invalidate a previously prepared file while the modal
+        // is still mounted; release it then as well as when the dialog closes.
+        effect(() => {
+            const prepared = this.preparedExport();
+            if (
+                prepared &&
+                (!this.item || !this.offlineLibrary.isLocalExportCurrent(this.item, prepared))
+            ) {
+                this.resetLocalExport();
+                this.exportError = 'Локальная копия больше недоступна.';
+                this.changeDetectorRef.markForCheck();
+            }
+        });
+    }
 
     @Input()
     public item: model.VideoRecord | null = null;
 
     @Output()
     public readonly closed = new EventEmitter<void>();
+
+    @Output()
+    public readonly compatibilityRequested = new EventEmitter<model.VideoRecord>();
 
     @ViewChild('videoElement')
     public videoElementRef?: ElementRef<HTMLVideoElement>;
@@ -98,8 +124,27 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
             : '';
     }
 
+    protected get canCheckServerCompatibility(): boolean {
+        return (
+            !!this.item &&
+            !this.isDesktop &&
+            !this.item.fileMissing &&
+            navigator.onLine &&
+            !this.offlineLibrary.offline() &&
+            (!this.localPlayback || !!this.offlineLibrary.serverFallbackFor(this.item))
+        );
+    }
+
+    protected checkServerCompatibility(): void {
+        if (!this.item || !this.canCheckServerCompatibility) return;
+        const item = this.item;
+        this.onClose();
+        this.compatibilityRequested.emit(item);
+    }
+
     public ngOnChanges(changes: SimpleChanges): void {
         if (!changes['item']) return;
+        this.resetLocalExport();
         this.serverFallback = null;
         this.fallbackPosition = null;
         this.playbackError = false;
@@ -143,6 +188,7 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
     }
 
     public ngOnDestroy(): void {
+        this.resetLocalExport();
         clearTimeout(this.seekHintTimer);
     }
 
@@ -156,6 +202,7 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
             video.pause();
         }
         this.mediaSessionService.detach(video);
+        this.resetLocalExport();
         this.playbackError = false;
         this.resumedFrom = null;
         this.downloadWarning = null;
@@ -174,6 +221,7 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
             artworkSrc: this.item.thumbnailUrl ? bypassServiceWorker(this.item.thumbnailUrl) : null,
         });
         this.playbackError = false;
+        this.resetLocalExport();
         const position =
             this.fallbackPosition ??
             this.playbackService.startPosition(this.item.id, this.item.positionSeconds);
@@ -323,7 +371,11 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
             video?.getAttribute('src') !== bypassServiceWorker(this.serverFallback)
         )
             return;
-        if (!this.tryServerFallback()) this.playbackError = true;
+        if (!this.tryServerFallback()) {
+            this.playbackError = true;
+            if (this.localPlayback && !this.preparedExport() && !this.exportPreparing)
+                void this.prepareLocalExport();
+        }
     }
 
     protected tryServerFallback(): boolean {
@@ -336,6 +388,109 @@ export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
                 : (this.item?.positionSeconds ?? 0);
         this.serverFallback = source;
         this.playbackError = false;
+        this.resetLocalExport();
         return true;
+    }
+
+    private resetLocalExport(): void {
+        this.exportEpoch++;
+        this.preparedExport.set(null);
+        this.exportPreparing = false;
+        this.exportError = '';
+        this.sharePending = false;
+    }
+
+    protected async prepareLocalExport(): Promise<void> {
+        if (!this.item || !this.localPlayback || this.exportPreparing) return;
+        const item = this.item;
+        const epoch = ++this.exportEpoch;
+        this.exportPreparing = true;
+        this.exportError = '';
+        try {
+            const prepared = await this.offlineLibrary.prepareLocalExport(item);
+            if (epoch !== this.exportEpoch || this.item !== item || !this.playbackError) return;
+            if (!this.offlineLibrary.isLocalExportCurrent(item, prepared)) {
+                this.exportError = 'Локальная копия больше недоступна.';
+                return;
+            }
+            this.preparedExport.set(prepared);
+        } catch (error) {
+            if (epoch === this.exportEpoch)
+                this.exportError =
+                    error instanceof Error
+                        ? error.message
+                        : 'Не удалось подготовить локальный файл.';
+        } finally {
+            if (epoch === this.exportEpoch) {
+                this.exportPreparing = false;
+                this.changeDetectorRef.markForCheck();
+            }
+        }
+    }
+
+    protected get localExportReady(): boolean {
+        const prepared = this.preparedExport();
+        return (
+            !!prepared &&
+            !!this.item &&
+            this.offlineLibrary.isLocalExportCurrent(this.item, prepared)
+        );
+    }
+
+    protected get canShareLocalFile(): boolean {
+        const prepared = this.preparedExport();
+        if (
+            !prepared ||
+            !this.localExportReady ||
+            typeof navigator.share !== 'function' ||
+            typeof navigator.canShare !== 'function'
+        )
+            return false;
+        try {
+            return navigator.canShare({ files: [prepared.file] });
+        } catch {
+            return false;
+        }
+    }
+
+    /** No await occurs before share(): the OPFS File is prepared during the error state.
+     * Sharing only the File lets the OS offer installed apps without revealing a URL. */
+    protected async shareLocalFile(): Promise<void> {
+        const prepared = this.preparedExport();
+        if (!prepared || !this.localExportReady || this.sharePending) return;
+        const epoch = this.exportEpoch;
+        if (!this.canShareLocalFile || navigator.userActivation?.isActive === false) {
+            this.exportError =
+                'Системное меню недоступно. Сохраните локальный файл или нажмите ещё раз.';
+            return;
+        }
+        this.sharePending = true;
+        this.exportError = '';
+        try {
+            await navigator.share({ files: [prepared.file] });
+        } catch (error) {
+            if (
+                epoch === this.exportEpoch &&
+                !(error instanceof DOMException && error.name === 'AbortError')
+            )
+                this.exportError =
+                    'Система не смогла открыть файл или он слишком большой. Попробуйте сохранить копию.';
+        } finally {
+            if (epoch === this.exportEpoch) {
+                this.sharePending = false;
+                this.changeDetectorRef.markForCheck();
+            }
+        }
+    }
+
+    protected saveLocalFile(): void {
+        const prepared = this.preparedExport();
+        if (!prepared || !this.item || !this.localExportReady) return;
+        this.exportError = '';
+        try {
+            this.offlineLibrary.downloadLocalExport(this.item, prepared);
+        } catch {
+            this.exportError = 'Не удалось передать файл браузеру. Попробуйте ещё раз.';
+        }
     }
 }

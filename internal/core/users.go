@@ -25,6 +25,7 @@ func (a *App) DeleteUserData(user UserID) error {
 	if err := a.ensureReady(); err != nil {
 		return err
 	}
+	a.cancelUserCompatibility(user)
 	var errs []error
 
 	jobs, err := a.GetJobs(user)
