@@ -7,7 +7,9 @@ import {
     HostListener,
     inject,
     Input,
+    OnChanges,
     OnDestroy,
+    SimpleChanges,
     Output,
     ViewChild,
 } from '@angular/core';
@@ -18,6 +20,7 @@ import { ConfirmDialogComponent } from '../confirm-dialog/confirm-dialog.compone
 import { IconComponent } from '../icon/icon.component';
 import { MediaSessionService } from '../../services/media-session.service';
 import { PlaybackService } from '../../services/playback.service';
+import { OfflineLibraryService } from '../../services/offline-library.service';
 import {
     deviceDownloadUrl,
     meteredDownloadWarning,
@@ -55,11 +58,14 @@ export type SeekSide = 'back' | 'forward';
     styleUrl: './video-player-modal.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class VideoPlayerModalComponent implements OnDestroy {
+export class VideoPlayerModalComponent implements OnChanges, OnDestroy {
     private readonly playbackService = inject(PlaybackService);
     private readonly mediaSessionService = inject(MediaSessionService);
     private readonly changeDetectorRef = inject(ChangeDetectorRef);
     private readonly connectionService = inject(ConnectionService);
+    private readonly offlineLibrary = inject(OfflineLibraryService);
+    private serverFallback: string | null = null;
+    private fallbackPosition: number | null = null;
 
     @Input()
     public item: model.VideoRecord | null = null;
@@ -76,6 +82,29 @@ export class VideoPlayerModalComponent implements OnDestroy {
     protected readonly isDesktopApp = inject(Transport).isDesktopApp;
 
     protected playbackError = false;
+
+    protected get localPlayback(): boolean {
+        return !!this.item?.mediaUrl.startsWith('blob:');
+    }
+
+    protected get usingServerFallback(): boolean {
+        return this.serverFallback !== null;
+    }
+
+    /** Only the current, verified library may supply a server fallback for this local item. */
+    protected get availableServerFallback(): string {
+        return this.localPlayback && !this.serverFallback && this.item
+            ? this.offlineLibrary.serverFallbackFor(this.item)
+            : '';
+    }
+
+    public ngOnChanges(changes: SimpleChanges): void {
+        if (!changes['item']) return;
+        this.serverFallback = null;
+        this.fallbackPosition = null;
+        this.playbackError = false;
+        this.resumedFrom = null;
+    }
     /** Where playback resumed, for the "start over" hint; null when from the start. */
     protected resumedFrom: number | null = null;
 
@@ -93,7 +122,7 @@ export class VideoPlayerModalComponent implements OnDestroy {
     }
 
     protected get mediaSrc(): string {
-        return this.item ? bypassServiceWorker(this.item.mediaUrl) : '';
+        return this.item ? bypassServiceWorker(this.serverFallback ?? this.item.mediaUrl) : '';
     }
 
     protected get downloadUrl(): string {
@@ -120,7 +149,10 @@ export class VideoPlayerModalComponent implements OnDestroy {
     protected onClose(): void {
         const video = this.videoElementRef?.nativeElement;
         if (video && this.item) {
-            void this.playbackService.stop(this.item.id, video.currentTime);
+            void this.playbackService.stop(
+                this.item.id,
+                this.fallbackPosition ?? video.currentTime,
+            );
             video.pause();
         }
         this.mediaSessionService.detach(video);
@@ -141,10 +173,11 @@ export class VideoPlayerModalComponent implements OnDestroy {
             title: this.item.title,
             artworkSrc: this.item.thumbnailUrl ? bypassServiceWorker(this.item.thumbnailUrl) : null,
         });
-        const position = this.playbackService.startPosition(
-            this.item.id,
-            this.item.positionSeconds,
-        );
+        this.playbackError = false;
+        const position =
+            this.fallbackPosition ??
+            this.playbackService.startPosition(this.item.id, this.item.positionSeconds);
+        this.fallbackPosition = null;
         if (position > 0 && position < video.duration) {
             video.currentTime = position;
             this.resumedFrom = position;
@@ -155,14 +188,14 @@ export class VideoPlayerModalComponent implements OnDestroy {
 
     protected onTimeUpdate(): void {
         const video = this.videoElementRef?.nativeElement;
-        if (video && this.item && !video.seeking) {
+        if (video && this.item && !video.seeking && this.fallbackPosition === null) {
             this.playbackService.progress(this.item.id, video.currentTime);
         }
     }
 
     protected onPaused(): void {
         const video = this.videoElementRef?.nativeElement;
-        if (video && this.item) {
+        if (video && this.item && this.fallbackPosition === null) {
             void this.playbackService.stop(this.item.id, video.currentTime);
         }
         this.onPlayStateChanged();
@@ -283,6 +316,26 @@ export class VideoPlayerModalComponent implements OnDestroy {
     }
 
     protected onPlaybackError(): void {
-        this.playbackError = true;
+        // An event from the previous source can arrive before Angular replaces the src.
+        const video = this.videoElementRef?.nativeElement;
+        if (
+            this.serverFallback &&
+            video?.getAttribute('src') !== bypassServiceWorker(this.serverFallback)
+        )
+            return;
+        if (!this.tryServerFallback()) this.playbackError = true;
+    }
+
+    protected tryServerFallback(): boolean {
+        const source = this.availableServerFallback;
+        if (!source) return false;
+        const position = this.videoElementRef?.nativeElement.currentTime;
+        this.fallbackPosition =
+            position !== undefined && Number.isFinite(position) && position > 0
+                ? position
+                : (this.item?.positionSeconds ?? 0);
+        this.serverFallback = source;
+        this.playbackError = false;
+        return true;
     }
 }

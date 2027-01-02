@@ -2,115 +2,142 @@
     class="media-card"
     [class.media-card--missing]="item.fileMissing || (offlineMode && !isSavedOffline)"
     [class.media-card--current]="isCurrent"
-    role="button"
-    tabindex="0"
-    (click)="onOpen()"
-    (keydown.enter)="onOpen()"
 >
-    <div
-        class="media-card__cover"
-        [style.background]="thumbnailSrc ? null : tone.background"
-        [style.color]="thumbnailSrc ? null : tone.foreground"
+    <button
+        type="button"
+        class="media-card__open"
+        [attr.aria-label]="'Открыть: ' + item.title"
+        (click)="onOpen()"
     >
-        @if (thumbnailSrc) {
-            <img class="media-card__image" [src]="thumbnailSrc" [alt]="item.title" loading="lazy" />
-        } @else {
-            <app-icon [name]="isAudio ? 'music' : 'video'" [size]="28" />
-        }
-        @if (offlineMode && !isSavedOffline) {
-            <span class="media-card__badge">Только онлайн</span>
-        } @else if (item.fileMissing) {
-            <span class="media-card__badge">
-                <app-icon name="alert" [size]="12" />
-                Файл не найден
-            </span>
-        } @else {
-            <span class="media-card__play" aria-hidden="true">
-                <app-icon name="play" [size]="18" />
-            </span>
-        }
-        @if (isSavedOffline) {
-            <span class="media-card__badge media-card__badge--offline">
-                <app-icon name="check" [size]="12" /> Офлайн
-            </span>
-        }
-        @if (isShared && canShare) {
-            <span class="media-card__shared" title="Видео доступно по ссылке">
-                <app-icon name="link" [size]="12" />
-                По ссылке
-            </span>
-        }
-        @if (watchedPercent; as percent) {
-            <div class="media-card__watched" [title]="watchedTitle">
-                <div class="media-card__watched-bar" [style.width.%]="percent"></div>
-            </div>
-        }
-        @if (!offlineMode) {
-            <div class="media-card__actions">
-                @if (!item.fileMissing) {
-                    @if (isDesktop) {
-                        <button
-                            type="button"
-                            class="media-card__action"
-                            title="Показать в папке"
-                            aria-label="Показать в папке"
-                            (click)="onReveal($event)"
-                        >
-                            <app-icon name="folder" [size]="15" />
-                        </button>
-                    } @else {
-                        <a
-                            class="media-card__action"
-                            [title]="
-                                isDesktopApp ? 'Скачать на компьютер' : 'Скачать на устройство'
-                            "
-                            [attr.aria-label]="
-                                isDesktopApp ? 'Скачать на компьютер' : 'Скачать на устройство'
-                            "
-                            download
-                            [href]="downloadUrl"
-                            (click)="onDownload($event)"
-                        >
-                            <app-icon name="download" [size]="15" />
-                        </a>
-                    }
-                    @if (canShare && !isAudio) {
-                        <button
-                            type="button"
-                            class="media-card__action"
-                            [class.media-card__action--shared]="isShared"
-                            [title]="isShared ? 'Ссылка на видео' : 'Поделиться ссылкой'"
-                            [attr.aria-label]="isShared ? 'Ссылка на видео' : 'Поделиться ссылкой'"
-                            (click)="onShare($event)"
-                        >
-                            <app-icon name="link" [size]="15" />
-                        </button>
-                    }
+        <span
+            class="media-card__cover"
+            [style.background]="thumbnailSrc ? null : tone.background"
+            [style.color]="thumbnailSrc ? null : tone.foreground"
+        >
+            @if (thumbnailSrc) {
+                <img
+                    class="media-card__image"
+                    [src]="thumbnailSrc"
+                    [alt]="item.title"
+                    loading="lazy"
+                />
+            } @else {
+                <app-icon [name]="isAudio ? 'music' : 'video'" [size]="28" />
+            }
+            @if (offlineMode && !isSavedOffline) {
+                <span class="media-card__badge">
+                    {{ pendingProgress !== null ? 'Не загружено' : 'Только онлайн' }}
+                </span>
+            } @else if (item.fileMissing) {
+                <span class="media-card__badge">
+                    <app-icon name="alert" [size]="12" />
+                    Файл не найден
+                </span>
+            } @else {
+                <span class="media-card__play" aria-hidden="true">
+                    <app-icon name="play" [size]="18" />
+                </span>
+            }
+            @if (isSavedOffline) {
+                <span class="media-card__badge media-card__badge--offline">
+                    <app-icon name="check" [size]="12" /> Офлайн
+                </span>
+            }
+            @if (isShared && canShare) {
+                <span class="media-card__shared" title="Видео доступно по ссылке">
+                    <app-icon name="link" [size]="12" />
+                    По ссылке
+                </span>
+            }
+            @if (watchedPercent; as percent) {
+                <span class="media-card__watched" [title]="watchedTitle">
+                    <span class="media-card__watched-bar" [style.width.%]="percent"></span>
+                </span>
+            }
+        </span>
+        <span class="media-card__title" [title]="item.title">{{ item.title }}</span>
+        <span class="media-card__duration">{{ durationLabel ?? '&nbsp;' }}</span>
+    </button>
+    @if (saveProgress !== null) {
+        <span class="media-card__progress" role="status">Загрузка {{ saveProgress }}%</span>
+    } @else if (pendingProgress !== null) {
+        <span class="media-card__progress" role="status">Пауза · {{ pendingProgress }}%</span>
+    }
+    @if (!offlineMode) {
+        <div class="media-card__actions media-card__desktop-actions">
+            @if (!item.fileMissing) {
+                @if (isDesktop) {
+                    <button
+                        type="button"
+                        class="media-card__action"
+                        title="Показать в папке"
+                        aria-label="Показать в папке"
+                        (click)="onReveal($event)"
+                    >
+                        <app-icon name="folder" [size]="15" />
+                    </button>
+                } @else {
+                    <a
+                        class="media-card__action"
+                        [title]="isDesktopApp ? 'Скачать на компьютер' : 'Скачать на устройство'"
+                        [attr.aria-label]="
+                            isDesktopApp ? 'Скачать на компьютер' : 'Скачать на устройство'
+                        "
+                        download
+                        [href]="downloadUrl"
+                        (click)="onDownload($event)"
+                    >
+                        <app-icon name="download" [size]="15" />
+                    </a>
                 }
-                <button
-                    type="button"
-                    class="media-card__action media-card__action--danger"
-                    title="Удалить"
-                    aria-label="Удалить"
-                    (click)="onDelete($event)"
-                >
-                    <app-icon name="trash" [size]="15" />
-                </button>
-            </div>
-        }
-    </div>
-    <p class="media-card__title" [title]="item.title">{{ item.title }}</p>
-    <span class="media-card__duration">{{ durationLabel ?? '&nbsp;' }}</span>
-
+                @if (canShare && !isAudio) {
+                    <button
+                        type="button"
+                        class="media-card__action"
+                        [class.media-card__action--shared]="isShared"
+                        [title]="isShared ? 'Ссылка на видео' : 'Поделиться ссылкой'"
+                        [attr.aria-label]="isShared ? 'Ссылка на видео' : 'Поделиться ссылкой'"
+                        (click)="onShare($event)"
+                    >
+                        <app-icon name="link" [size]="15" />
+                    </button>
+                }
+            }
+            <button
+                type="button"
+                class="media-card__action media-card__action--danger"
+                title="Удалить"
+                aria-label="Удалить"
+                (click)="onDelete($event)"
+            >
+                <app-icon name="trash" [size]="15" />
+            </button>
+        </div>
+    }
     @if (offlineLibrary.active) {
         <div
-            class="media-card__offline"
+            class="media-card__offline media-card__desktop-actions"
             (click)="$event.stopPropagation()"
             (keydown)="$event.stopPropagation()"
         >
             @if (saveProgress !== null) {
                 <button class="btn btn--ghost" type="button" (click)="onOfflineCancel($event)">
                     {{ saveProgress }}% · Отмена
+                </button>
+            } @else if (pendingProgress !== null) {
+                @if (!offlineMode && !item.fileMissing && offlineLibrary.mediaAvailable) {
+                    <button
+                        class="btn btn--ghost"
+                        type="button"
+                        [disabled]="!!offlineLibrary.saving()"
+                        (click)="onOfflineSave($event)"
+                    >
+                        <app-icon name="retry" [size]="13" />
+                        Продолжить загрузку ({{ pendingProgress }}%)
+                    </button>
+                }
+                <button class="btn btn--ghost" type="button" (click)="onOfflineDiscard($event)">
+                    Отменить загрузку
                 </button>
             } @else if (isSavedOffline) {
                 <button
@@ -133,6 +160,109 @@
             }
         </div>
     }
+    @if (hasMobileActions) {
+        <button
+            type="button"
+            class="media-card__action media-card__overflow"
+            [attr.aria-label]="'Действия: ' + item.title"
+            aria-haspopup="dialog"
+            [attr.aria-expanded]="menuOpen"
+            (click)="openActions(actionSheet)"
+        >
+            <app-icon name="more-vertical" [size]="20" />
+        </button>
+        <app-action-sheet #actionSheet [title]="item.title" (closed)="menuOpen = false">
+            @if (!offlineMode && !item.fileMissing) {
+                @if (isDesktop) {
+                    <button
+                        type="button"
+                        class="action-sheet__item"
+                        (click)="closeActions(actionSheet); onReveal($event)"
+                    >
+                        <app-icon name="folder" [size]="18" /> Показать в папке
+                    </button>
+                } @else {
+                    <a
+                        class="action-sheet__item"
+                        download
+                        [href]="downloadUrl"
+                        (click)="closeActions(actionSheet); onDownload($event)"
+                    >
+                        <app-icon name="download" [size]="18" />
+                        {{ isDesktopApp ? 'Скачать на компьютер' : 'Скачать на устройство' }}
+                    </a>
+                }
+                @if (canShare && !isAudio) {
+                    <button
+                        type="button"
+                        class="action-sheet__item"
+                        (click)="closeActions(actionSheet); onShare($event)"
+                    >
+                        <app-icon name="link" [size]="18" />
+                        {{ isShared ? 'Ссылка на видео' : 'Поделиться ссылкой' }}
+                    </button>
+                }
+            }
+            @if (offlineLibrary.active) {
+                @if (saveProgress !== null) {
+                    <button
+                        type="button"
+                        class="action-sheet__item"
+                        (click)="closeActions(actionSheet); onOfflineCancel($event)"
+                    >
+                        <app-icon name="close" [size]="18" />
+                        Отменить загрузку ({{ saveProgress }}%)
+                    </button>
+                } @else if (pendingProgress !== null) {
+                    @if (!offlineMode && !item.fileMissing && offlineLibrary.mediaAvailable) {
+                        <button
+                            type="button"
+                            class="action-sheet__item"
+                            [disabled]="!!offlineLibrary.saving()"
+                            (click)="closeActions(actionSheet); onOfflineSave($event)"
+                        >
+                            <app-icon name="retry" [size]="18" />
+                            Продолжить загрузку ({{ pendingProgress }}%)
+                        </button>
+                    }
+                    <button
+                        type="button"
+                        class="action-sheet__item"
+                        (click)="closeActions(actionSheet); onOfflineDiscard($event)"
+                    >
+                        <app-icon name="close" [size]="18" /> Отменить загрузку
+                    </button>
+                } @else if (isSavedOffline) {
+                    <button
+                        type="button"
+                        class="action-sheet__item"
+                        (click)="closeActions(actionSheet); onOfflineRemove($event)"
+                    >
+                        <app-icon name="trash" [size]="18" /> Удалить копию
+                    </button>
+                } @else if (!offlineMode && !item.fileMissing && offlineLibrary.mediaAvailable) {
+                    <button
+                        type="button"
+                        class="action-sheet__item"
+                        [disabled]="!!offlineLibrary.saving()"
+                        (click)="closeActions(actionSheet); onOfflineSave($event)"
+                    >
+                        <app-icon name="download" [size]="18" /> Сохранить офлайн
+                    </button>
+                }
+            }
+            @if (!offlineMode) {
+                <button
+                    type="button"
+                    class="action-sheet__item action-sheet__item--danger"
+                    (click)="closeActions(actionSheet); onDelete($event)"
+                >
+                    <app-icon name="trash" [size]="18" /> Удалить
+                </button>
+            }
+        </app-action-sheet>
+    }
+
     @if (offlineWarning) {
         <span
             class="media-card__dialog"

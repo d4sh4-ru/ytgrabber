@@ -8,6 +8,7 @@ import { bypassServiceWorker } from '../shared/media-url';
 import { OfflineLibraryService, isNetworkFailure } from './offline-library.service';
 import { changeSnapshot, localMediaUrl, readOwner } from './offline-store';
 import { HttpStatusError } from '../api/http-transport';
+import { OfflineQuotaService } from './offline-quota.service';
 
 const session = (userId = 'user-a', deviceId = 'device-a'): SessionInfo => ({
     authenticated: true,
@@ -42,20 +43,29 @@ class MemoryDirectory {
         if (!this.files.has(name)) throw new DOMException('missing', 'NotFoundError');
         return {
             getFile: async () => new File([this.files.get(name)! as Uint8Array<ArrayBuffer>], name),
-            createWritable: async () => {
-                const chunks: Uint8Array[] = [];
+            createWritable: async (opts?: { keepExistingData?: boolean }) => {
+                let bytes = opts?.keepExistingData
+                    ? this.files.get(name)!.slice()
+                    : new Uint8Array();
+                let offset = 0;
                 return {
-                    write: async (bytes: Uint8Array) => {
-                        chunks.push(bytes.slice());
+                    truncate: async (size: number) => {
+                        bytes = bytes.slice(0, size);
+                    },
+                    seek: async (position: number) => {
+                        offset = position;
+                    },
+                    write: async (value: Uint8Array) => {
+                        if (offset + value.length > bytes.length) {
+                            const enlarged = new Uint8Array(offset + value.length);
+                            enlarged.set(bytes);
+                            bytes = enlarged;
+                        }
+                        bytes.set(value, offset);
+                        offset += value.length;
                     },
                     abort: async () => undefined,
                     close: async () => {
-                        const bytes = new Uint8Array(chunks.reduce((sum, c) => sum + c.length, 0));
-                        let offset = 0;
-                        for (const chunk of chunks) {
-                            bytes.set(chunk, offset);
-                            offset += chunk.length;
-                        }
                         this.files.set(name, bytes);
                     },
                 };
@@ -84,6 +94,7 @@ describe('OfflineLibraryService', () => {
     let transport: OfflineTransport;
     let root: MemoryDirectory;
     let storageBefore: PropertyDescriptor | undefined;
+    let locksBefore: PropertyDescriptor | undefined;
     let urlBefore: PropertyDescriptor | undefined;
     let revokeBefore: PropertyDescriptor | undefined;
 
@@ -92,6 +103,14 @@ describe('OfflineLibraryService', () => {
         root = new MemoryDirectory();
         vi.stubGlobal('indexedDB', new IDBFactory());
         storageBefore = Object.getOwnPropertyDescriptor(navigator, 'storage');
+        locksBefore = Object.getOwnPropertyDescriptor(navigator, 'locks');
+        Object.defineProperty(navigator, 'locks', {
+            configurable: true,
+            value: {
+                request: async (_name: string, _opts: unknown, run: (lock: unknown) => unknown) =>
+                    run({}),
+            },
+        });
         urlBefore = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
         revokeBefore = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
         Object.defineProperty(navigator, 'storage', {
@@ -117,6 +136,8 @@ describe('OfflineLibraryService', () => {
 
     afterEach(async () => {
         await service.clear();
+        if (locksBefore) Object.defineProperty(navigator, 'locks', locksBefore);
+        else Reflect.deleteProperty(navigator, 'locks');
         if (storageBefore) Object.defineProperty(navigator, 'storage', storageBefore);
         else Reflect.deleteProperty(navigator, 'storage');
         if (urlBefore) Object.defineProperty(URL, 'createObjectURL', urlBefore);
@@ -172,6 +193,180 @@ describe('OfflineLibraryService', () => {
         expect(service.bytes).toBe(0);
     });
 
+    function interrupted(etag: string | null = '"original"') {
+        const headers = new Headers({ 'Content-Type': 'video/mp4', 'Content-Length': '4' });
+        if (etag) headers.set('ETag', etag);
+        let sent = false;
+        return new Response(
+            new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    if (!sent) {
+                        sent = true;
+                        controller.enqueue(new Uint8Array([0, 1]));
+                    } else controller.error(new TypeError('connection suspended'));
+                },
+            }),
+            { headers },
+        );
+    }
+
+    it('persists interrupted bytes, restores the pending job, and resumes via If-Range', async () => {
+        await prepare();
+        const fetcher = vi
+            .fn()
+            .mockResolvedValueOnce(interrupted())
+            .mockResolvedValueOnce(
+                new Response(new Uint8Array([2, 3]), {
+                    status: 206,
+                    headers: {
+                        'Content-Type': 'video/mp4',
+                        'Content-Length': '2',
+                        'Content-Range': 'bytes 2-3/4',
+                        ETag: '"original"',
+                    },
+                }),
+            );
+        vi.stubGlobal('fetch', fetcher);
+        expect(await service.save(item())).toBe(false);
+        expect(service.pendingFor(item())?.received).toBe(2);
+        expect(service.copyFor(item())).toBeUndefined();
+        expect(service.bytes).toBe(2);
+        expect((await changeSnapshot(readOwner()!))?.partials?.[0].received).toBe(2);
+        // Recreate the service to model termination and reopening of the PWA.
+        TestBed.resetTestingModule();
+        TestBed.configureTestingModule({
+            providers: [{ provide: Transport, useValue: transport }],
+        });
+        service = TestBed.inject(OfflineLibraryService);
+        await service.authorize(session());
+        expect(service.pendingFor(item())?.received).toBe(2);
+        expect(await service.save(item())).toBe(true);
+        expect(fetcher.mock.calls[1][1].headers).toEqual({
+            Range: 'bytes=2-',
+            'If-Range': '"original"',
+        });
+        const copy = service.copyFor(item())!;
+        expect(root.dirs.values().next().value!.files.get(copy.fileName)).toEqual(
+            new Uint8Array([0, 1, 2, 3]),
+        );
+        expect(service.pendingFor(item())).toBeUndefined();
+    });
+
+    it('discards the old prefix when If-Range receives a replacement 200', async () => {
+        await prepare();
+        const fetcher = vi
+            .fn()
+            .mockResolvedValueOnce(interrupted())
+            .mockResolvedValueOnce(
+                new Response(new Uint8Array([5, 6, 7, 8]), {
+                    headers: {
+                        'Content-Type': 'video/mp4',
+                        'Content-Length': '4',
+                        ETag: '"replacement"',
+                    },
+                }),
+            );
+        vi.stubGlobal('fetch', fetcher);
+        expect(await service.save(item())).toBe(false);
+        expect(await service.save(item())).toBe(true);
+        const copy = service.copyFor(item())!;
+        expect(root.dirs.values().next().value!.files.get(copy.fileName)).toEqual(
+            new Uint8Array([5, 6, 7, 8]),
+        );
+    });
+
+    it('never appends missing validators or publishes mismatched range responses', async () => {
+        await prepare();
+        const fetcher = vi
+            .fn()
+            .mockResolvedValueOnce(interrupted(null))
+            .mockResolvedValueOnce(interrupted())
+            .mockResolvedValueOnce(
+                new Response(new Uint8Array([2, 3]), {
+                    status: 206,
+                    headers: {
+                        'Content-Type': 'video/mp4',
+                        'Content-Length': '2',
+                        'Content-Range': 'bytes 2-3/4',
+                        ETag: '"not-original"',
+                    },
+                }),
+            );
+        vi.stubGlobal('fetch', fetcher);
+        expect(await service.save(item())).toBe(false);
+        expect(service.pendingFor(item())?.received).toBe(0);
+        expect(await service.save(item())).toBe(false);
+        expect(fetcher.mock.calls[1][1].headers).toBeUndefined();
+        await expect(service.save(item())).rejects.toThrow('неверный диапазон');
+        expect(service.pendingFor(item())).toBeUndefined();
+        expect(service.copyFor(item())).toBeUndefined();
+        expect(service.bytes).toBe(0);
+    });
+
+    it('cancels paused transfers without keeping a quota reservation or local file', async () => {
+        await prepare();
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(interrupted()));
+        expect(await service.save(item())).toBe(false);
+        await service.discardPartial(item());
+        expect(service.pendingFor(item())).toBeUndefined();
+        expect(service.bytes).toBe(0);
+        expect(root.dirs.values().next().value!.files.size).toBe(0);
+    });
+
+    it('resumes only the last committed checkpoint if uncommitted bytes remain on disk', async () => {
+        await prepare();
+        const fetcher = vi
+            .fn()
+            .mockResolvedValueOnce(interrupted())
+            .mockResolvedValueOnce(
+                new Response(new Uint8Array([2, 3]), {
+                    status: 206,
+                    headers: {
+                        'Content-Type': 'video/mp4',
+                        'Content-Length': '2',
+                        'Content-Range': 'bytes 2-3/4',
+                        ETag: '"original"',
+                    },
+                }),
+            );
+        vi.stubGlobal('fetch', fetcher);
+        expect(await service.save(item())).toBe(false);
+        const partial = service.pendingFor(item())!;
+        root.dirs
+            .values()
+            .next()
+            .value!.files.set(partial.fileName, new Uint8Array([0, 1, 99]));
+        expect(await service.save(item())).toBe(true);
+        expect(fetcher.mock.calls[1][1].headers).toEqual({
+            Range: 'bytes=2-',
+            'If-Range': '"original"',
+        });
+        expect(root.dirs.values().next().value!.files.get(partial.fileName)).toEqual(
+            new Uint8Array([0, 1, 2, 3]),
+        );
+    });
+
+    it('respects changed quota for new reservations, but never deletes or fails existing reservations solely on lowering', async () => {
+        const big = item('big', 3 * 1024 ** 3);
+        await service.authorize(session());
+        await service.remember([big, item()]);
+        const fetcher = vi.fn().mockRejectedValue(new TypeError('connection suspended'));
+        vi.stubGlobal('fetch', fetcher);
+        await expect(service.save(big)).rejects.toThrow('Недостаточно места');
+        expect(fetcher).not.toHaveBeenCalled();
+        const quota = TestBed.inject(OfflineQuotaService);
+        quota.setLimit(null);
+        expect(await service.save(big)).toBe(false);
+        expect(service.pendingFor(big)?.size).toBe(big.sizeBytes);
+        quota.setLimit(2 * 1024 ** 3);
+        expect(await service.save(big)).toBe(false);
+        await expect(service.save(item())).rejects.toThrow('Недостаточно места');
+        expect(fetcher).toHaveBeenCalledTimes(2);
+        await service.discardPartial(big);
+        respond();
+        expect(await service.save(item())).toBe(true);
+    });
+
     it('removes snapshots and copies when an account or device changes or authentication is lost', async () => {
         await prepare();
         respond();
@@ -193,7 +388,7 @@ describe('OfflineLibraryService', () => {
         await service.save(item());
         root.dirs.clear();
         await service.restore();
-        await expect(service.playback(item())).rejects.toThrow('Браузер удалил');
+        await expect(service.playback(item())).rejects.toThrow('Локальная копия отсутствует');
         expect(service.copyFor(item())).toBeUndefined();
     });
 
@@ -242,5 +437,79 @@ describe('OfflineLibraryService', () => {
         expect(localMediaUrl('https://outside.test/media/a/file.mp4')).toBe('');
         expect(localMediaUrl('/media/a/file.mp4?token=secret')).toBe('');
         expect(bypassServiceWorker('blob:local')).toBe('blob:local');
+    });
+
+    it('does not open a pending copy offline but leaves the server source available online', async () => {
+        await prepare();
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(interrupted()));
+        expect(await service.save(item())).toBe(false);
+        expect((await service.playback(item())).mediaUrl).toBe(item().mediaUrl);
+        await service.restore();
+        await expect(service.playback(item())).rejects.toThrow('Загрузка не завершена');
+        expect(service.copyFor(item())).toBeUndefined();
+        expect(service.pendingFor(item())?.received).toBe(2);
+    });
+
+    it('only provides a fallback for a verified current-generation complete copy URL', async () => {
+        await prepare();
+        respond();
+        await service.save(item());
+        const playable = await service.playback(item());
+        expect(service.serverFallbackFor(playable)).toBe('/media/a/file.mp4');
+        expect(service.serverFallbackFor({ ...playable, mediaUrl: 'blob:foreign' })).toBe('');
+        expect(service.serverFallbackFor({ ...playable, downloadedAt: 'different' })).toBe('');
+        await service.restore();
+        expect(service.serverFallbackFor(playable)).toBe('');
+        await service.authorize(session('new-user'));
+        await service.remember([item()]);
+        expect(service.serverFallbackFor(playable)).toBe('');
+    });
+
+    it('keeps a completed copy on temporary handle failure and switches only online playback to server', async () => {
+        await prepare();
+        respond();
+        await service.save(item());
+        vi.spyOn(root, 'getDirectoryHandle').mockRejectedValue(
+            new DOMException('busy', 'NotReadableError'),
+        );
+        expect((await service.playback(item())).mediaUrl).toBe(item().mediaUrl);
+        expect(service.copyFor(item())).toBeDefined();
+        await service.restore();
+        await expect(service.playback(item())).rejects.toThrow(
+            'Не удалось прочитать локальную копию',
+        );
+        expect(service.copyFor(item())).toBeDefined();
+        vi.restoreAllMocks();
+    });
+
+    it('removes wrong-sized copies instead of letting the local player try an incomplete file', async () => {
+        await prepare();
+        respond();
+        await service.save(item());
+        const copy = service.copyFor(item())!;
+        root.dirs
+            .values()
+            .next()
+            .value!.files.set(copy.fileName, new Uint8Array([0, 1]));
+        expect((await service.playback(item())).mediaUrl).toBe(item().mediaUrl);
+        expect(service.copyFor(item())).toBeUndefined();
+        expect(root.dirs.values().next().value!.files.size).toBe(0);
+    });
+
+    it('reopens video with a fresh blob URL without invalidating the complete copy', async () => {
+        await prepare();
+        respond();
+        await service.save(item());
+        vi.mocked(URL.createObjectURL)
+            .mockReturnValueOnce('blob:first')
+            .mockReturnValueOnce('blob:second');
+        const first = await service.playback(item());
+        const second = await service.playback(item());
+        expect(first.mediaUrl).toBe('blob:first');
+        expect(second.mediaUrl).toBe('blob:second');
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:first');
+        expect(service.serverFallbackFor(first)).toBe('');
+        expect(service.serverFallbackFor(second)).toBe(item().mediaUrl);
+        expect(service.copyFor(item())).toBeDefined();
     });
 });

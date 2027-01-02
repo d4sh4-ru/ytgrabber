@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"mime"
 	"net/http"
 	"os"
@@ -80,6 +82,13 @@ func ServeMedia(w http.ResponseWriter, r *http.Request, video *model.VideoRecord
 		return
 	}
 
+	// Library records are immutable downloads: a new download has a new record ID
+	// and timestamp. Include size and nanosecond mtime to invalidate the validator
+	// on ordinary filesystem replacements too. It is an opaque representation
+	// identity, not a bytewise checksum; external edits preserving metadata are
+	// outside the library's immutable-download contract.
+	etag := sha256.Sum256([]byte(fmt.Sprintf("%q:%q:%q:%d:%d", video.ID, video.DownloadedAt, path, info.Size(), info.ModTime().UnixNano())))
+	w.Header().Set("ETag", fmt.Sprintf("\"%x\"", etag))
 	name = filepath.Base(path)
 	if allowDownload && r.URL.Query().Get("download") == "1" {
 		// FormatMediaType writes non-ASCII names as filename*=utf-8''…

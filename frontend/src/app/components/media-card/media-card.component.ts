@@ -20,13 +20,14 @@ import { formatDuration } from '../../shared/format-duration';
 import { bypassServiceWorker } from '../../shared/media-url';
 import { CoverTone, coverTone } from '../../shared/cover-tone';
 import { ConfirmDialogComponent } from '../confirm-dialog/confirm-dialog.component';
+import { ActionSheetComponent } from '../action-sheet/action-sheet.component';
 import { IconComponent } from '../icon/icon.component';
 
 /** A library tile for both videos and audio; audio shows its cover or a note icon. */
 @Component({
     selector: 'app-media-card',
     standalone: true,
-    imports: [IconComponent, ConfirmDialogComponent],
+    imports: [IconComponent, ConfirmDialogComponent, ActionSheetComponent],
     templateUrl: './media-card.component.html',
     styleUrl: './media-card.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -64,6 +65,7 @@ export class MediaCardComponent {
     private readonly notificationService = inject(NotificationService);
     @Input() public offlineMode = false;
     protected offlineWarning: string | null = null;
+    protected menuOpen = false;
 
     /**
      * The desktop shows the file in its folder; a browser saves it to the
@@ -124,9 +126,41 @@ export class MediaCardComponent {
             : null;
     }
 
+    protected get pendingProgress(): number | null {
+        const pending = this.offlineLibrary.pendingFor(this.item);
+        return pending && pending.size > 0
+            ? Math.min(100, Math.floor((pending.received / pending.size) * 100))
+            : null;
+    }
+
+    /** Offline-only cards without a local copy or pending transfer have no actions. */
+    protected get hasMobileActions(): boolean {
+        return (
+            !this.offlineMode ||
+            (this.offlineLibrary.active &&
+                (this.isSavedOffline ||
+                    this.saveProgress !== null ||
+                    this.pendingProgress !== null))
+        );
+    }
+
+    protected openActions(sheet: ActionSheetComponent): void {
+        sheet.open();
+        this.menuOpen = true;
+    }
+
+    protected closeActions(sheet: ActionSheetComponent): void {
+        sheet.close();
+        this.menuOpen = false;
+    }
+
     protected onOpen(): void {
         if (this.offlineMode && !this.isSavedOffline) {
-            this.notificationService.info('Этот файл доступен только при подключении к серверу');
+            this.notificationService.info(
+                this.pendingProgress !== null
+                    ? 'Загрузка не завершена. Продолжите её при подключении к серверу.'
+                    : 'Этот файл доступен только при подключении к серверу',
+            );
             return;
         }
         this.opened.emit(this.item);
@@ -145,8 +179,12 @@ export class MediaCardComponent {
     protected async saveOffline(): Promise<void> {
         this.offlineWarning = null;
         try {
-            await this.offlineLibrary.save(this.item);
-            this.notificationService.info('Файл сохранён для просмотра офлайн');
+            const completed = await this.offlineLibrary.save(this.item);
+            if (completed) {
+                this.notificationService.info('Файл сохранён для просмотра офлайн');
+            } else if (this.offlineLibrary.pendingFor(this.item)) {
+                this.notificationService.info('Загрузка приостановлена; её можно продолжить');
+            }
         } catch (error) {
             this.notificationService.error(error);
         }
@@ -164,6 +202,15 @@ export class MediaCardComponent {
     protected onOfflineCancel(event: Event): void {
         event.stopPropagation();
         this.offlineLibrary.cancelSave();
+    }
+
+    protected async onOfflineDiscard(event: Event): Promise<void> {
+        event.stopPropagation();
+        try {
+            await this.offlineLibrary.discardPartial(this.item);
+        } catch (error) {
+            this.notificationService.error(error);
+        }
     }
 
     protected onReveal(event: Event): void {

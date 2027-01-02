@@ -1,21 +1,30 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { model } from '../../api/models';
 import { Transport } from '../../api/transport';
 import { FakeTransport } from '../../testing/fake-transport';
+import { OfflineLibraryService } from '../../services/offline-library.service';
 import { VideoPlayerModalComponent } from './video-player-modal.component';
 
 describe('VideoPlayerModalComponent', () => {
     let transport: FakeTransport;
+    let fallback: ReturnType<typeof vi.fn>;
+    let fallbackUrl = signal('');
 
     beforeEach(async () => {
         transport = new FakeTransport();
+        fallbackUrl = signal('');
+        fallback = vi.fn(() => fallbackUrl());
         await TestBed.configureTestingModule({
             imports: [VideoPlayerModalComponent],
-            providers: [{ provide: Transport, useValue: transport }],
+            providers: [
+                { provide: Transport, useValue: transport },
+                { provide: OfflineLibraryService, useValue: { serverFallbackFor: fallback } },
+            ],
         }).compileComponents();
     });
 
-    function render(): { element: HTMLElement; video: HTMLVideoElement } {
+    function render(mediaUrl = '/media/v/file.mp4') {
         const fixture = TestBed.createComponent(VideoPlayerModalComponent);
         fixture.componentRef.setInput(
             'item',
@@ -23,7 +32,7 @@ describe('VideoPlayerModalComponent', () => {
                 id: 'v',
                 title: 'clip',
                 mediaKind: 'video',
-                mediaUrl: '/media/v/file.mp4',
+                mediaUrl,
             }),
         );
         fixture.detectChanges();
@@ -34,7 +43,7 @@ describe('VideoPlayerModalComponent', () => {
         video.getBoundingClientRect = () => new DOMRect(0, 0, 300, 200);
         Object.defineProperty(video, 'duration', { value: 60 });
         video.currentTime = 20;
-        return { element, video };
+        return { fixture, element, video };
     }
 
     function tap(video: HTMLVideoElement, x: number, at: number, y = 100): void {
@@ -79,5 +88,61 @@ describe('VideoPlayerModalComponent', () => {
         expect(render().element.querySelector('a[download]')?.getAttribute('href')).toBe(
             '/media/v/file.mp4?download=1&ngsw-bypass=1',
         );
+    });
+
+    it('retries a failed local video once from the verified server source', () => {
+        fallbackUrl.set('/media/v/file.mp4');
+        const { fixture, element, video } = render('blob:fixture');
+        expect(video.getAttribute('src')).toBe('blob:fixture');
+        video.dispatchEvent(new Event('error'));
+        fixture.detectChanges();
+        expect(video.getAttribute('src')).toBe('/media/v/file.mp4?ngsw-bypass=1');
+        expect(element.textContent).toContain('Используем файл с сервера');
+
+        // A server-side error must not trigger another attempt or erase the local copy.
+        fallback.mockClear();
+        video.dispatchEvent(new Event('error'));
+        fixture.detectChanges();
+        expect(element.textContent).toContain('локальную копию и файл с сервера');
+        expect(fallback).not.toHaveBeenCalled();
+        expect(video.getAttribute('src')).toBe('/media/v/file.mp4?ngsw-bypass=1');
+    });
+
+    it('distinguishes a local playback error when no server fallback is available', () => {
+        const { fixture, element, video } = render('blob:fixture');
+        video.dispatchEvent(new Event('error'));
+        fixture.detectChanges();
+        expect(video.getAttribute('src')).toBe('blob:fixture');
+        expect(element.textContent).toContain('Не удалось воспроизвести локальную копию');
+        expect(element.textContent).toContain('сохранить копию заново');
+        expect(element.textContent).not.toContain('Он мог быть удалён');
+
+        // A connection returning while the dialog is open lets the user retry explicitly.
+        fallbackUrl.set('/media/v/file.mp4');
+        fixture.detectChanges();
+        const retry = Array.from(element.querySelectorAll('button')).find((button) =>
+            button.textContent?.includes('Открыть с сервера'),
+        )!;
+        retry.click();
+        fixture.detectChanges();
+        expect(video.getAttribute('src')).toContain('/media/v/file.mp4');
+    });
+
+    it('resets the fallback when the reused modal opens another item', () => {
+        fallbackUrl.set('/media/v/file.mp4');
+        const { fixture, element, video } = render('blob:fixture');
+        video.dispatchEvent(new Event('error'));
+        fixture.detectChanges();
+        fixture.componentRef.setInput(
+            'item',
+            model.VideoRecord.createFrom({
+                id: 'other',
+                title: 'other',
+                mediaUrl: '/media/other.mp4',
+            }),
+        );
+        fixture.detectChanges();
+        expect(video.getAttribute('src')).toBe('/media/other.mp4?ngsw-bypass=1');
+        expect(element.textContent).not.toContain('Используем файл с сервера');
     });
 });

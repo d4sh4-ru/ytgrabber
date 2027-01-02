@@ -24,10 +24,14 @@
 
 @if (offlineLibrary.active) {
     <div class="library__offline">
-        <span
-            >На устройстве: {{ formatBytes(offlineLibrary.bytes) }} /
-            {{ formatBytes(offlineLibrary.limit) }}</span
-        >
+        <span>
+            На устройстве: {{ formatBytes(offlineLibrary.bytes) }}
+            @if (offlineQuota.limit() !== null) {
+                / {{ formatBytes(offlineQuota.limit()!) }}
+            } @else {
+                · без собственного лимита
+            }
+        </span>
         <button
             type="button"
             class="btn btn--ghost"

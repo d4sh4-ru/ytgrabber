@@ -25,6 +25,74 @@
         }
     }
 
+    @if (offlineLibrary.active && offlineLibrary.mediaAvailable) {
+        <section id="s-offline" class="section">
+            <div class="section__head"><h2 class="section__title">Офлайн-хранилище</h2></div>
+            <p class="section__desc">
+                Настройка действует только для текущего аккаунта на этом устройстве. Уменьшение
+                лимита не удаляет сохранённые файлы.
+            </p>
+            <div class="section__row">
+                <label class="section__label" for="offline-limit">Лимит офлайн-копий</label>
+                <select
+                    id="offline-limit"
+                    class="input settings__offline-limit"
+                    [value]="offlineQuota.limit() ?? 'none'"
+                    (change)="onOfflineLimitChange($event)"
+                >
+                    @for (option of offlineLimitOptions; track option.value) {
+                        <option
+                            [value]="option.value ?? 'none'"
+                            [selected]="option.value === offlineQuota.limit()"
+                        >
+                            {{ option.label }}
+                        </option>
+                    }
+                </select>
+            </div>
+            <div class="section__row">
+                <div class="section__label">
+                    <span>Занято офлайн-медиа</span>
+                    <span class="section__muted">{{ formatBytes(offlineLibrary.bytes) }}</span>
+                    <span class="section__muted"
+                        >Отдельно превью: {{ formatBytes(offlineLibrary.previewBytes) }}</span
+                    >
+                </div>
+            </div>
+            <div class="section__row">
+                <div class="section__label">
+                    <span>Квота браузера (оценка)</span>
+                    @if (offlineQuota.estimate(); as storage) {
+                        <span class="section__muted">
+                            Занято сайтом:
+                            {{ storage.usage === null ? 'неизвестно' : formatBytes(storage.usage) }}
+                            /
+                            {{ storage.quota === null ? 'неизвестно' : formatBytes(storage.quota) }}
+                        </span>
+                        @if (storage.available !== null) {
+                            <span class="section__muted"
+                                >Остаток квоты: {{ formatBytes(storage.available) }}</span
+                            >
+                        }
+                    } @else {
+                        <span class="section__muted">Оценка недоступна</span>
+                    }
+                    <span class="section__muted">
+                        Это не гарантированный объём свободного места. Браузер может отказать в
+                        сохранении или очистить данные при нехватке места.
+                    </span>
+                </div>
+                <button
+                    type="button"
+                    class="btn btn--ghost"
+                    (click)="offlineQuota.refreshEstimate()"
+                >
+                    Обновить оценку
+                </button>
+            </div>
+        </section>
+    }
+
     <section id="s-downloads" class="section">
         <div class="section__head"><h2 class="section__title">Загрузки</h2></div>
         @if (settings) {

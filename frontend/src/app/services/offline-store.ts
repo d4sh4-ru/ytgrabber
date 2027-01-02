@@ -17,6 +17,13 @@ export interface OfflineCopy {
     cover?: Blob;
 }
 
+/** Incomplete transfer; never exposed as a playable copy. All offsets are durable.
+ * A strong response validator is required to append to these bytes. */
+export interface OfflinePartial extends Omit<OfflineCopy, 'cover'> {
+    received: number;
+    etag: string | null;
+}
+
 export interface LocalPosition {
     id: string;
     seconds: number;
@@ -30,6 +37,7 @@ export interface OfflineSnapshot {
     items: model.VideoRecord[];
     copies: OfflineCopy[];
     positions: LocalPosition[];
+    partials?: OfflinePartial[];
 }
 
 export const OWNER_KEY = 'ytgrabber.offline.owner.v1';
@@ -74,7 +82,10 @@ export function sanitizeRecord(item: model.VideoRecord): model.VideoRecord {
     };
 }
 
-export function matchesCopy(copy: OfflineCopy, item: model.VideoRecord): boolean {
+export function matchesCopy(
+    copy: Pick<OfflineCopy, 'id' | 'size' | 'source' | 'downloadedAt'>,
+    item: model.VideoRecord,
+): boolean {
     return (
         copy.id === item.id &&
         copy.size === item.sizeBytes &&

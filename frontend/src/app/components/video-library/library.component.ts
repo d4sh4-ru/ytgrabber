@@ -17,6 +17,7 @@ import { NotificationService } from '../../services/notification.service';
 import { AudioPlayerService } from '../../services/audio-player.service';
 import { SessionService } from '../../services/session.service';
 import { OfflineLibraryService } from '../../services/offline-library.service';
+import { OfflineQuotaService } from '../../services/offline-quota.service';
 import { formatBytes } from '../../shared/format-bytes';
 import { ShareService } from '../../services/share.service';
 import { MediaCardComponent } from '../media-card/media-card.component';
@@ -52,6 +53,7 @@ export class LibraryComponent {
     private readonly sessionService = inject(SessionService);
     private readonly shareService = inject(ShareService);
     protected readonly offlineLibrary = inject(OfflineLibraryService);
+    protected readonly offlineQuota = inject(OfflineQuotaService);
     protected readonly formatBytes = formatBytes;
     @Input() public offlineMode = false;
     protected onlySaved = false;

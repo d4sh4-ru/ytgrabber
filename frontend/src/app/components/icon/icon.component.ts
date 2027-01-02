@@ -21,7 +21,8 @@ export type IconName =
     | 'expand'
     | 'check'
     | 'scan'
-    | 'info';
+    | 'info'
+    | 'more-vertical';
 
 /** Stroke width per icon; the close cross is drawn heavier to read at small sizes. */
 const STROKE_WIDTHS: Readonly<Record<IconName, number>> = {
@@ -46,6 +47,7 @@ const STROKE_WIDTHS: Readonly<Record<IconName, number>> = {
     check: 2.5,
     scan: 2,
     info: 2,
+    'more-vertical': 2,
 };
 
 /**

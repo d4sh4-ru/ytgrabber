@@ -63,6 +63,11 @@
         margin-left: 6px;
     }
 
+    &__offline-limit {
+        flex-shrink: 0;
+        max-width: 100%;
+    }
+
     &__concurrency {
         width: 80px;
     }
