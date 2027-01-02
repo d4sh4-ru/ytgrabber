@@ -9,6 +9,9 @@ import { AccountsService } from '../../services/accounts.service';
 import { NotificationService } from '../../services/notification.service';
 import { UpdateProgress, UpdateService } from '../../services/update.service';
 import { browsers, core, model, tools } from '../../api/models';
+import { OfflineLibraryService } from '../../services/offline-library.service';
+import { OfflineQuotaService } from '../../services/offline-quota.service';
+import { writeOwner } from '../../services/offline-store';
 
 class SettingsServiceStub {
     public readonly dependencies$ = new BehaviorSubject<tools.Report | null>(null);
@@ -742,5 +745,80 @@ describe('SettingsComponent: on a server', () => {
         await settle();
         expect(accounts.imported).toEqual(['youtube.com']);
         expect(accounts.importedFiles).toEqual([file]);
+    });
+});
+
+describe('SettingsComponent: offline storage policy', () => {
+    const GIB = 1024 ** 3;
+    let fixture: ComponentFixture<SettingsComponent>;
+    let quota: OfflineQuotaService;
+    const offline = { active: true, mediaAvailable: true, bytes: 4 * GIB, previewBytes: 1234 };
+    let storageBefore: PropertyDescriptor | undefined;
+
+    beforeEach(async () => {
+        localStorage.clear();
+        storageBefore = Object.getOwnPropertyDescriptor(navigator, 'storage');
+        Object.defineProperty(navigator, 'storage', {
+            configurable: true,
+            value: { estimate: async () => ({ usage: 5 * GIB, quota: 16 * GIB }) },
+        });
+        const transport = new FakeTransport();
+        transport.isDesktop = false;
+        transport.desktopApp = false;
+        await TestBed.configureTestingModule({
+            imports: [SettingsComponent],
+            providers: [
+                { provide: Transport, useValue: transport },
+                { provide: SettingsService, useValue: new SettingsServiceStub() },
+                { provide: ToolInstallService, useValue: new ToolInstallServiceStub() },
+                { provide: AccountsService, useValue: new AccountsServiceStub() },
+                { provide: UpdateService, useValue: new UpdateServiceStub() },
+                { provide: OfflineLibraryService, useValue: offline },
+            ],
+        }).compileComponents();
+        quota = TestBed.inject(OfflineQuotaService);
+        const owner = {
+            userId: 'a',
+            deviceId: 'd',
+            generation: 'a0000000-0000-4000-8000-000000000000',
+        };
+        writeOwner(owner);
+        quota.setOwner(owner);
+        fixture = TestBed.createComponent(SettingsComponent);
+        fixture.detectChanges();
+        await new Promise((resolve) => setTimeout(resolve));
+        fixture.detectChanges();
+    });
+
+    afterEach(() => {
+        localStorage.clear();
+        if (storageBefore) Object.defineProperty(navigator, 'storage', storageBefore);
+        else Reflect.deleteProperty(navigator, 'storage');
+    });
+
+    it('exposes local limit choice and browser estimate without deleting retained media', async () => {
+        const root = fixture.nativeElement as HTMLElement;
+        const section = root.querySelector('#s-offline')!;
+        const select = section.querySelector<HTMLSelectElement>('select')!;
+        expect(Array.from(select.options, (option) => option.textContent?.trim())).toEqual([
+            '2 ГиБ',
+            '5 ГиБ',
+            '10 ГиБ',
+            '20 ГиБ',
+            'Без собственного лимита',
+        ]);
+        expect(select.value).toBe(String(2 * GIB));
+        expect(section.textContent).toContain('4.0 ГБ');
+        expect(section.textContent).toContain('16 ГБ');
+        expect(section.textContent).toContain('11 ГБ');
+        select.value = 'none';
+        select.dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+        expect(quota.limit()).toBeNull();
+        select.value = String(2 * GIB);
+        select.dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+        expect(quota.limit()).toBe(2 * GIB);
+        expect(section.textContent).toContain('4.0 ГБ');
     });
 });

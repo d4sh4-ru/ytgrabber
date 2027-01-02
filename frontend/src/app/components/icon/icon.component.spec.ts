@@ -25,6 +25,7 @@ describe('IconComponent', () => {
             'video',
             'folder',
             'trash',
+            'more-vertical',
         ] as IconName[]) {
             const svg = render(name);
             expect(svg.getAttribute('stroke')).toBe('currentColor');

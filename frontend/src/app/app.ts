@@ -76,6 +76,7 @@ export class App implements OnInit, OnDestroy {
     protected readonly offlineLibrary = inject(OfflineLibraryService);
     private webReady = false;
     private checkingSession = false;
+    private sessionRefreshQueued = false;
     /** Absent in the desktop app and in tests: nothing registers a worker there. */
     private readonly swUpdate = inject(SwUpdate, { optional: true });
     private readonly destroy$ = new Subject<void>();
@@ -253,7 +254,7 @@ export class App implements OnInit, OnDestroy {
 
     @HostListener('window:online')
     protected onOnline(): void {
-        if (this.webReady && !this.transport.isDesktopApp) void this.resumeWebSession();
+        if (this.webReady && !this.transport.isDesktopApp) void this.resumeWebSession(true);
     }
 
     @HostListener('window:offline')
@@ -264,8 +265,9 @@ export class App implements OnInit, OnDestroy {
 
     @HostListener('document:visibilitychange')
     protected onVisible(): void {
-        if (this.webReady && document.visibilityState === 'visible' && !this.transport.isDesktopApp)
-            void this.resumeWebSession();
+        if (!this.webReady || this.transport.isDesktopApp) return;
+        if (document.visibilityState === 'hidden') this.offlineLibrary.pauseSave();
+        else void this.resumeWebSession(true);
     }
 
     @HostListener('window:storage', ['$event'])
@@ -286,8 +288,14 @@ export class App implements OnInit, OnDestroy {
         }
     }
 
-    private async resumeWebSession(): Promise<void> {
-        if (this.checkingSession || this.transport.isDesktopApp) return;
+    private async resumeWebSession(retryIfBusy = false): Promise<void> {
+        if (this.transport.isDesktopApp) return;
+        // A foreground/network-online event can arrive while a previous (still
+        // offline) session check is pending. Recheck once, rather than losing it.
+        if (this.checkingSession) {
+            this.sessionRefreshQueued ||= retryIfBusy;
+            return;
+        }
         this.checkingSession = true;
         const cachedOwner = this.offlineLibrary.snapshot()?.owner;
         const previous = this.sessionService.current;
@@ -324,9 +332,16 @@ export class App implements OnInit, OnDestroy {
             if (wasOffline) this.playbackService.reset();
             if (this.isStarted) await this.reload();
             else await this.start();
+            void this.offlineLibrary
+                .resumePending()
+                .catch((error) => this.notificationService.error(error));
         } finally {
             this.checkingSession = false;
             this.changeDetectorRef.markForCheck();
+            if (this.sessionRefreshQueued) {
+                this.sessionRefreshQueued = false;
+                void this.resumeWebSession();
+            }
         }
     }
 

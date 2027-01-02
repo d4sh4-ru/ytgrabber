@@ -32,6 +32,8 @@ import { ServerConnectionComponent } from '../server-connection/server-connectio
 import { PeopleComponent } from '../people/people.component';
 import { SharesComponent } from '../shares/shares.component';
 import { IconComponent } from '../icon/icon.component';
+import { OfflineLibraryService } from '../../services/offline-library.service';
+import { OFFLINE_LIMIT_OPTIONS, OfflineQuotaService } from '../../services/offline-quota.service';
 
 /** A link in the section list beside the settings (wide windows only). */
 interface NavSection {
@@ -72,6 +74,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
     private readonly notificationService = inject(NotificationService);
     private readonly sessionService = inject(SessionService);
     private readonly changeDetectorRef = inject(ChangeDetectorRef);
+    protected readonly offlineLibrary = inject(OfflineLibraryService);
+    protected readonly offlineQuota = inject(OfflineQuotaService);
+    protected readonly offlineLimitOptions = OFFLINE_LIMIT_OPTIONS;
+    protected readonly formatBytes = formatBytes;
     private readonly destroy$ = new Subject<void>();
 
     /** Folder pickers, updates and "delete all data" exist only on the desktop. */
@@ -157,6 +163,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
                 sections.push({ id: 's-users', label: 'Пользователи' });
                 sections.push({ id: 's-shares', label: 'Ссылки на видео' });
             }
+        }
+        if (this.offlineLibrary.active && this.offlineLibrary.mediaAvailable) {
+            sections.push({ id: 's-offline', label: 'Офлайн-хранилище' });
         }
         sections.push(
             { id: 's-downloads', label: 'Загрузки' },
@@ -268,6 +277,8 @@ export class SettingsComponent implements OnInit, OnDestroy {
             });
 
         void this.load();
+        if (this.offlineLibrary.active && this.offlineLibrary.mediaAvailable)
+            void this.offlineQuota.refreshEstimate();
         // Separate from load(): without a database (startup error) this
         // fails, and the rest of the screen must still work.
         void this.accountsService.refresh().catch((): void => undefined);
@@ -279,6 +290,17 @@ export class SettingsComponent implements OnInit, OnDestroy {
     }
 
     // --- Settings ---
+    protected onOfflineLimitChange(event: Event): void {
+        const select = event.target as HTMLSelectElement;
+        try {
+            this.offlineQuota.setLimit(select.value === 'none' ? null : Number(select.value));
+            void this.offlineQuota.refreshEstimate();
+        } catch (error: unknown) {
+            select.value = String(this.offlineQuota.limit() ?? 'none');
+            this.notificationService.error(error);
+        }
+    }
+
     protected async onChooseDownloadsDir(): Promise<void> {
         await this.applySettings(this.settingsService.chooseDownloadsDir());
     }

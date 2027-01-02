@@ -1,32 +1,55 @@
 @use '../../../styles/variables' as v;
 
+// Show one action entry point on phones (including landscape) and tablets.
+// Desktop windows continue to use the original hover actions.
+@mixin mobile-actions {
+    @media (max-width: #{v.$narrow-width - 0.02px}), (pointer: coarse) {
+        @content;
+    }
+}
+
 .media-card {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 8px;
     min-width: 0;
     border-radius: 10px;
-    cursor: pointer;
+    &__open {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+        width: 100%;
+        padding: 0;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
+        color: inherit;
+        text-align: left;
+        font: inherit;
+        cursor: pointer;
 
-    &:focus-visible {
-        outline: 2px solid v.$accent;
-        outline-offset: 4px;
+        &:focus-visible {
+            outline: 2px solid v.$accent;
+            outline-offset: 4px;
+        }
     }
 
     // Hover or focus: the cover dims, ▶ in its middle, actions on top.
     &:hover &__cover::after,
-    &:focus-visible &__cover::after {
+    &__open:focus-visible &__cover::after {
         opacity: 1;
     }
 
     &:hover &__play,
-    &:focus-visible &__play,
+    &__open:focus-visible &__play,
     &:hover &__actions,
     &:focus-within &__actions {
         opacity: 1;
     }
 
-    &--missing {
+    &--missing &__open {
         opacity: 0.6;
     }
 
@@ -36,6 +59,7 @@
 
     &__cover {
         position: relative;
+        width: 100%;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -98,6 +122,7 @@
     }
 
     &__watched-bar {
+        display: block;
         height: 100%;
         background: #4c8dff;
     }
@@ -185,22 +210,11 @@
         &--shared {
             color: #9cc0ff;
         }
-
-        // 34px to look at, 44px to hit: the ::after reaches 5px around.
-        @include v.touch {
-            width: 34px;
-            height: 34px;
-
-            &::after {
-                content: '';
-                position: absolute;
-                inset: -5px;
-            }
-        }
     }
 
     &__title {
         display: -webkit-box;
+        width: 100%;
         margin: 0;
         overflow: hidden;
         -webkit-box-orient: vertical;
@@ -209,6 +223,45 @@
         font-size: 13px;
         font-weight: 500;
         line-height: 1.35;
+    }
+
+    &__overflow {
+        display: none;
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        z-index: 3;
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        background: transparent;
+
+        &::before {
+            content: '';
+            position: absolute;
+            z-index: -1;
+            inset: 5px;
+            border-radius: 8px;
+            background: rgba(10, 10, 12, 0.72);
+        }
+
+        &:hover {
+            background: transparent;
+        }
+
+        @include mobile-actions {
+            display: flex;
+        }
+    }
+
+    &__progress {
+        display: none;
+        color: v.$accent-text;
+        font-size: 12px;
+
+        @include mobile-actions {
+            display: block;
+        }
     }
 
     &__dialog {
@@ -226,11 +279,18 @@
 
 .media-card__offline {
     display: flex;
+    flex-wrap: wrap;
     margin-top: 6px;
     .btn {
         font-size: 12px;
         min-height: 34px;
         padding: 4px 6px;
         white-space: normal;
+    }
+}
+
+@include mobile-actions {
+    .media-card__desktop-actions {
+        display: none;
     }
 }
