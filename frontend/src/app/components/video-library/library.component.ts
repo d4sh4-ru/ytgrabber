@@ -67,6 +67,9 @@ export class LibraryComponent {
     @Output()
     public readonly videoSelected = new EventEmitter<model.VideoRecord>();
 
+    @Output()
+    public readonly compatibilityRequested = new EventEmitter<model.VideoRecord>();
+
     /** The empty library's button: to the Downloads tab. */
     @Output()
     public readonly addRequested = new EventEmitter<void>();

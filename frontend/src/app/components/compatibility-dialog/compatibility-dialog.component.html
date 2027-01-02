@@ -1,0 +1,103 @@
+<div class="backdrop" (click)="close()">
+    <section
+        class="compatibility"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Совместимость видео"
+        (click)="$event.stopPropagation()"
+    >
+        <header class="compatibility__head">
+            <h2 class="section__title">Совместимость видео</h2>
+            <button
+                type="button"
+                class="btn btn--ghost btn--icon"
+                aria-label="Закрыть"
+                (click)="close()"
+            >
+                <app-icon name="close" [size]="18" />
+            </button>
+        </header>
+        <p class="compatibility__title">{{ video.title }}</p>
+        @if (checking()) {
+            <p role="status">Проверяем кодеки файла на сервере…</p>
+        } @else if (job()?.state === 'running') {
+            <p role="status">
+                Подготавливается совместимый MP4. Можно закрыть это окно, сервер продолжит работу.
+            </p>
+            <p class="section__muted">Исходник останется на месте до проверки результата.</p>
+            <button type="button" class="btn" [disabled]="submitting()" (click)="cancel()">
+                Отменить обработку
+            </button>
+        } @else if (job()?.state === 'done') {
+            <p role="status">
+                {{
+                    job()?.changed
+                        ? 'Файл заменён проверенной совместимой версией.'
+                        : 'Файл уже совместим.'
+                }}
+            </p>
+            @if (job()?.changed) {
+                <p class="section__muted">
+                    Для просмотра офлайн сохраните новую версию на устройство.
+                </p>
+            }
+            @if (job()?.warning) {
+                <p class="section__muted" role="status">{{ job()?.warning }}</p>
+            }
+            <button type="button" class="btn btn--primary" (click)="close()">Готово</button>
+        } @else if (job()?.state === 'error' || job()?.state === 'canceled') {
+            <p role="status">
+                {{
+                    job()?.state === 'canceled'
+                        ? 'Обработка отменена.'
+                        : 'Не удалось подготовить файл.'
+                }}
+            </p>
+            <p class="section__muted">{{ job()?.error || 'Исходник сохранён.' }}</p>
+            <button type="button" class="btn" (click)="inspect()">Проверить заново</button>
+        } @else if (report(); as info) {
+            <dl class="compatibility__details">
+                <dt>Контейнер</dt>
+                <dd>{{ info.format || 'Не определён' }}</dd>
+                <dt>Видео</dt>
+                <dd>{{ info.videoCodec || 'Не определено' }} {{ info.pixelFormat }}</dd>
+                <dt>Аудио</dt>
+                <dd>{{ info.audioCodec || 'Нет / не определено' }}</dd>
+                <dt>Размер</dt>
+                <dd>{{ formatBytes(info.sizeBytes) }}</dd>
+            </dl>
+            @if (info.compatible) {
+                <p role="status">
+                    Формат совместим с большинством браузеров. Перекодирование не требуется.
+                </p>
+                <button type="button" class="btn" (click)="close()">Закрыть</button>
+            } @else if (info.canConvert) {
+                <p>{{ info.reason }}</p>
+                <p class="section__muted">
+                    Сервер создаст MP4 H.264/AAC, проверит результат и заменит исходник. Старый файл
+                    будет удалён, если он больше нигде не используется. Офлайн-копии потребуется
+                    загрузить повторно.
+                </p>
+                <button
+                    type="button"
+                    class="btn btn--primary"
+                    [disabled]="submitting() || !!error()"
+                    (click)="start()"
+                >
+                    Преобразовать и заменить
+                </button>
+            } @else {
+                <p role="status">
+                    {{ info.reason || 'Безопасное преобразование этого файла недоступно.' }}
+                </p>
+                <button type="button" class="btn" (click)="close()">Закрыть</button>
+            }
+        }
+        @if (error()) {
+            <p class="compatibility__error" role="alert">{{ error() }}</p>
+            @if (!checking() && job()?.state !== 'running') {
+                <button type="button" class="btn" (click)="inspect()">Повторить проверку</button>
+            }
+        }
+    </section>
+</div>

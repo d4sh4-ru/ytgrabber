@@ -559,3 +559,23 @@ func (d *DB) DeleteAccount(user string, id string) error {
 	_, err := d.conn.Exec(`DELETE FROM accounts WHERE id = ? AND user_id = ?`, id, user)
 	return err
 }
+
+// ReplaceVideoMedia switches one owned library entry to a verified new file.
+// Keep its id, playback position, share links and descriptive metadata.
+func (d *DB) ReplaceVideoMedia(user, id, oldPath, oldRevision, newPath, revision string, duration float64) error {
+	res, err := d.conn.Exec(
+		`UPDATE videos SET file_path = ?, duration_seconds = ?, downloaded_at = ?
+		 WHERE user_id = ? AND id = ? AND file_path = ? AND downloaded_at = ?`,
+		newPath, duration, revision, user, id, oldPath, oldRevision)
+	if err != nil {
+		return err
+	}
+	count, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return ErrVideoNotFound
+	}
+	return nil
+}

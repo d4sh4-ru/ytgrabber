@@ -512,4 +512,84 @@ describe('OfflineLibraryService', () => {
         expect(service.serverFallbackFor(second)).toBe(item().mediaUrl);
         expect(service.copyFor(item())).toBeDefined();
     });
+
+    it('exports the complete OPFS File locally with media type and a safe title, never reading all bytes', async () => {
+        const record = { ...item(), title: '../My: clip? ' };
+        await service.authorize(session());
+        await service.remember([record]);
+        respond();
+        await service.save(record);
+        const playable = await service.playback(record);
+        const fetcher = vi.fn().mockRejectedValue(new Error('no network'));
+        vi.stubGlobal('fetch', fetcher);
+        const exported = await service.prepareLocalExport(playable);
+        expect(exported.file).toBeInstanceOf(File);
+        expect(exported.file.name).toBe('_My_ clip_.mp4');
+        expect(exported.file.type).toBe('video/mp4');
+        expect(exported.file.size).toBe(4);
+        expect(service.isLocalExportCurrent(playable, exported)).toBe(true);
+        expect(fetcher).not.toHaveBeenCalled();
+        expect(service.copyFor(record)).toBeDefined();
+    });
+
+    it('refuses partial or unowned blobs and a prepared export across session changes', async () => {
+        await prepare();
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(interrupted()));
+        expect(await service.save(item())).toBe(false);
+        await expect(
+            service.prepareLocalExport({ ...item(), mediaUrl: 'blob:partial' }),
+        ).rejects.toThrow();
+        await service.discardPartial(item());
+        respond();
+        await service.save(item());
+        const playable = await service.playback(item());
+        const exported = await service.prepareLocalExport(playable);
+        await expect(
+            service.prepareLocalExport({ ...playable, mediaUrl: 'blob:foreign' }),
+        ).rejects.toThrow();
+        await service.authorize(session('new-user'));
+        expect(service.isLocalExportCurrent(playable, exported)).toBe(false);
+        expect(() => service.downloadLocalExport(playable, exported)).toThrow('недоступна');
+    });
+
+    it('does not export an absent or incomplete file and retains the copy metadata on failure', async () => {
+        await prepare();
+        respond();
+        await service.save(item());
+        const playable = await service.playback(item());
+        const copy = service.copyFor(item())!;
+        root.dirs
+            .values()
+            .next()
+            .value!.files.set(copy.fileName, new Uint8Array([1]));
+        await expect(service.prepareLocalExport(playable)).rejects.toThrow('неполная');
+        expect(service.copyFor(item())).toBeDefined();
+        root.dirs.clear();
+        await expect(service.prepareLocalExport(playable)).rejects.toThrow(
+            'прочитать локальный файл',
+        );
+    });
+
+    it('hands only the verified File to a local download link and revokes its capability on logout', async () => {
+        await prepare();
+        respond();
+        await service.save(item());
+        const playable = await service.playback(item());
+        const prepared = await service.prepareLocalExport(playable);
+        vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:export');
+        const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+            this: HTMLAnchorElement,
+        ) {
+            expect(this.href).toBe('blob:export');
+            expect(this.download).toBe('Test fixture.mp4');
+        });
+        service.downloadLocalExport(playable, prepared);
+        expect(click).toHaveBeenCalledTimes(1);
+        expect(URL.createObjectURL).toHaveBeenCalledWith(prepared.file);
+        expect(document.querySelector('a[href="blob:export"]')).toBeNull();
+        await service.clear();
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:export');
+        expect(service.isLocalExportCurrent(playable, prepared)).toBe(false);
+        click.mockRestore();
+    });
 });

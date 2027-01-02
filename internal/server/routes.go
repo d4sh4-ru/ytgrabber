@@ -1,9 +1,13 @@
 package server
 
 import (
+	"mime"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"ytgrabber/internal/core"
+	"ytgrabber/internal/media"
 	"ytgrabber/internal/model"
 	"ytgrabber/internal/tools"
 )
@@ -48,6 +52,10 @@ type downloadRequest struct {
 
 type retryRequest struct {
 	UseAccount bool `json:"useAccount"`
+}
+
+type compatibilityRequest struct {
+	Revision string `json:"revision"`
 }
 
 type positionRequest struct {
@@ -308,6 +316,49 @@ func (s *Server) routes() []route {
 			}),
 		},
 
+		{
+			method: "GET", path: "/library/{id}/compatibility", summary: "Проверить контейнер и кодеки видео",
+			response: media.Compatibility{},
+			handle: func(r *http.Request) (any, error) {
+				return s.app.ProbeVideoCompatibility(r.Context(), s.userOf(r), r.PathValue("id"))
+			},
+		},
+		{
+			method: "POST", path: "/library/{id}/compatibility", summary: "Подготовить совместимый MP4 с заменой после проверки",
+			request: &compatibilityRequest{}, response: core.CompatibilityJob{},
+			handle: func(r *http.Request) (any, error) {
+				if err := compatibilityMutation(r); err != nil {
+					return nil, err
+				}
+				contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				if err != nil || contentType != "application/json" {
+					return nil, badRequest("ожидается application/json с revision")
+				}
+				body := new(compatibilityRequest)
+				if err := decodeJSON(r, body); err != nil {
+					return nil, err
+				}
+				return s.app.StartCompatibility(s.userOf(r), r.PathValue("id"), body.Revision)
+			},
+		},
+		{
+			method: "GET", path: "/library/{id}/compatibility/job", summary: "Состояние подготовки видео",
+			response: core.CompatibilityJob{},
+			handle: func(r *http.Request) (any, error) {
+				return s.app.GetCompatibilityJob(s.userOf(r), r.PathValue("id"))
+			},
+		},
+		{
+			method: "DELETE", path: "/library/{id}/compatibility/job", summary: "Отменить подготовку видео",
+			response: core.CompatibilityJob{},
+			handle: func(r *http.Request) (any, error) {
+				if err := compatibilityMutation(r); err != nil {
+					return nil, err
+				}
+				return s.app.CancelCompatibility(s.userOf(r), r.PathValue("id"))
+			},
+		},
+
 		// Site accounts. Browsers aren't scanned on a server: cookies come
 		// as an uploaded cookies.txt.
 		{
@@ -387,4 +438,26 @@ func (s *Server) routes() []route {
 			handle:   func(*http.Request) (any, error) { return s.app.UpdateYtDlp() },
 		},
 	}
+}
+
+// Reject cross-origin browser mutation even from another host on the same
+// site. Non-browser bearer clients and old browsers may omit these headers;
+// POST still requires JSON rather than a cross-origin HTML form.
+func compatibilityMutation(r *http.Request) error {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "cross-site", "same-site":
+		return badRequest("изменение из другого источника запрещено")
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		scheme := "http"
+		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+			scheme = "https"
+		}
+		if err != nil || u.User != nil || !strings.EqualFold(u.Host, r.Host) ||
+			u.Scheme != scheme || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return badRequest("изменение из другого источника запрещено")
+		}
+	}
+	return nil
 }

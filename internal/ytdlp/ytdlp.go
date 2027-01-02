@@ -48,14 +48,15 @@ func IsValidQuality(quality string) bool {
 	return validQualities[quality]
 }
 
-// Output formats BuildArgs asks yt-dlp to produce.
+// Output formats BuildArgs prefers for video and produces for audio.
 const (
 	videoFormat = "mp4"
 	audioFormat = "mp3"
 )
 
-// OutputFormat is the container or codec a quality ends up in ("mp4" for
-// video, "mp3" for audio), or "" for a quality the UI doesn't offer.
+// OutputFormat is the requested container or codec ("mp4" for video, "mp3"
+// for audio), or "" for a quality the UI doesn't offer. A pre-muxed fallback
+// may retain its original video container.
 func OutputFormat(quality string) string {
 	switch {
 	case quality == "audio":
@@ -100,6 +101,15 @@ func NormalizeURL(raw string) (string, error) {
 // next in line serves the same formats. Other sites ignore the argument.
 const youtubeClients = "youtube:player_client=default,-web_embedded"
 
+// Resolution comes before codec: prefer AVC (H.264) and AAC (including
+// mp4a) at the best available resolution, rather than silently dropping
+// to a lower resolution for compatibility. Keep the primary audio
+// language preference, and prefer MP4/M4A containers after the codecs.
+// yt-dlp's extractor priorities remain in force (e.g. to avoid damaged
+// or incomplete live streams). These are preferences, not requirements:
+// other codecs remain usable when the preferred formats are absent.
+const videoFormatSort = "res,lang,vcodec:avc,acodec:aac,ext:mp4:m4a"
+
 // BuildArgs maps the UI quality choice onto yt-dlp flags.
 //
 //   - --ignore-config: a user's yt-dlp config could change the output
@@ -112,8 +122,10 @@ const youtubeClients = "youtube:player_client=default,-web_embedded"
 //   - --no-playlist: a link to a video inside a playlist downloads just
 //     that video; one job always means one file.
 //   - --print implies --quiet and --simulate, so both are switched back.
-//   - video qualities force an mp4 container and every quality asks for a
-//     jpg thumbnail: WebKit (macOS/Linux) can't play webm or show webp.
+//   - video qualities preserve their height cap, prefer AVC/AAC at the
+//     highest available resolution, and ask for an MP4 merge container.
+//     This does not transcode video or guarantee compatibility of fallback
+//     streams. Every quality asks for a JPG thumbnail.
 //   - cookiesPath, when set, is a cookies.txt yt-dlp reads and, on exit,
 //     writes the updated cookies back to (see package accounts). With
 //     cookies yt-dlp starts with YouTube's web_embedded client, whose
@@ -152,13 +164,17 @@ func BuildArgs(sourceURL string, quality string, downloadsDir string, ffmpegPath
 
 	switch quality {
 	case "1080p":
-		args = append(args, "-f", "bv*[height<=1080]+ba/b[height<=1080]", "--merge-output-format", videoFormat)
+		args = append(args, "-f", "bv*[height<=1080]+ba/b[height<=1080]")
 	case "720p":
-		args = append(args, "-f", "bv*[height<=720]+ba/b[height<=720]", "--merge-output-format", videoFormat)
+		args = append(args, "-f", "bv*[height<=720]+ba/b[height<=720]")
 	case "audio":
 		args = append(args, "-f", "ba/b", "-x", "--audio-format", audioFormat)
 	default: // "best"
-		args = append(args, "-f", "bv*+ba/b", "--merge-output-format", videoFormat)
+		args = append(args, "-f", "bv*+ba/b")
+	}
+
+	if quality != "audio" {
+		args = append(args, "--format-sort", videoFormatSort, "--merge-output-format", videoFormat)
 	}
 
 	args = append(args, "--write-thumbnail", "--convert-thumbnails", "jpg")

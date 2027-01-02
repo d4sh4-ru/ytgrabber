@@ -19,6 +19,7 @@ import { core, model, tools } from './api/models';
 import type { SessionInfo } from './api/session';
 import { DownloadFormComponent } from './components/download-form/download-form.component';
 import { LibraryComponent } from './components/video-library/library.component';
+import { CompatibilityDialogComponent } from './components/compatibility-dialog/compatibility-dialog.component';
 import { VideoPlayerModalComponent } from './components/video-player-modal/video-player-modal.component';
 import { AudioPlayerBarComponent } from './components/audio-player-bar/audio-player-bar.component';
 import { SettingsComponent } from './components/settings/settings.component';
@@ -47,6 +48,7 @@ const ACTIVE_JOB_STATUSES: ReadonlySet<string> = new Set(['pending', 'downloadin
     imports: [
         DownloadFormComponent,
         LibraryComponent,
+        CompatibilityDialogComponent,
         VideoPlayerModalComponent,
         AudioPlayerBarComponent,
         SettingsComponent,
@@ -121,6 +123,7 @@ export class App implements OnInit, OnDestroy {
     protected isAudioBarShown = false;
     protected library: model.VideoRecord[] = [];
     protected selectedVideo: model.VideoRecord | null = null;
+    protected compatibilityVideo: model.VideoRecord | null = null;
 
     protected get activeJobsCount(): number {
         return this.jobs.filter((job) => ACTIVE_JOB_STATUSES.has(job.status)).length;
@@ -244,6 +247,7 @@ export class App implements OnInit, OnDestroy {
     protected async onForgetOffline(): Promise<void> {
         this.forgetOfflineConfirmation = false;
         this.selectedVideo = null;
+        this.compatibilityVideo = null;
         this.audioPlayerService.stop();
         this.playbackService.reset();
         await this.offlineLibrary.clear();
@@ -280,6 +284,7 @@ export class App implements OnInit, OnDestroy {
             // An account switched or signed out in another tab. Don't keep displaying its data.
             this.library = [];
             this.selectedVideo = null;
+            this.compatibilityVideo = null;
             this.audioPlayerService.stop();
             this.isLoginRequired = true;
             this.offlineLibrary.cancelSave();
@@ -310,6 +315,7 @@ export class App implements OnInit, OnDestroy {
                 this.jobs = [];
                 this.removedJobIds.clear();
                 this.selectedVideo = null;
+                this.compatibilityVideo = null;
                 this.audioPlayerService.stop();
                 this.playbackService.reset();
                 this.isStarted = false;
@@ -325,6 +331,7 @@ export class App implements OnInit, OnDestroy {
                 this.jobs = [];
                 this.removedJobIds.clear();
                 this.selectedVideo = null;
+                this.compatibilityVideo = null;
                 this.audioPlayerService.stop();
                 this.playbackService.reset();
             }
@@ -591,6 +598,16 @@ export class App implements OnInit, OnDestroy {
         this.selectedVideo = video;
     }
 
+    protected onCompatibilityRequested(video: model.VideoRecord): void {
+        if (this.transport.isDesktop || this.offlineLibrary.offline()) return;
+        const record = this.library.find(
+            (entry) => entry.id === video.id && !entry.fileMissing && entry.mediaKind !== 'audio',
+        );
+        if (!record) return;
+        this.selectedVideo = null;
+        this.compatibilityVideo = record;
+    }
+
     protected onModalClosed(): void {
         this.selectedVideo = null;
     }
@@ -619,6 +636,12 @@ export class App implements OnInit, OnDestroy {
             }
             if (!this.transport.isDesktopApp && identity !== this.sessionService.current) return;
             this.library = loaded;
+            if (
+                this.compatibilityVideo &&
+                !loaded.some((record) => record.id === this.compatibilityVideo?.id)
+            ) {
+                this.compatibilityVideo = null;
+            }
             if (
                 this.selectedVideo &&
                 !this.library.some((video) => video.id === this.selectedVideo?.id)

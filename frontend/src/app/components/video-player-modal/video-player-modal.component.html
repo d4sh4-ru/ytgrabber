@@ -75,6 +75,54 @@
                                 </button>
                             }
                         }
+                        <div class="video-modal__local-export">
+                            @if (exportPreparing) {
+                                <span>Подготавливаем локальный файл…</span>
+                            } @else if (localExportReady) {
+                                @if (canShareLocalFile) {
+                                    <button
+                                        type="button"
+                                        class="btn"
+                                        [disabled]="sharePending"
+                                        (click)="shareLocalFile()"
+                                    >
+                                        Открыть в другом приложении
+                                    </button>
+                                    <span
+                                        >Система предложит доступные приложения, например VLC, если
+                                        он установлен и принимает этот файл.</span
+                                    >
+                                } @else {
+                                    <span
+                                        >Системное меню для этого файла недоступно. Можно
+                                        попробовать сохранить файл и открыть его вручную.</span
+                                    >
+                                }
+                                <button
+                                    type="button"
+                                    class="btn btn--ghost"
+                                    [disabled]="sharePending"
+                                    (click)="saveLocalFile()"
+                                >
+                                    Скачать локальную копию
+                                </button>
+                                <span
+                                    >Браузер может открыть файл или предложить сохранить его в
+                                    «Файлах»/загрузках. Большие файлы могут не поддерживаться.</span
+                                >
+                            } @else if (exportError) {
+                                <button
+                                    type="button"
+                                    class="btn btn--ghost"
+                                    (click)="prepareLocalExport()"
+                                >
+                                    Повторить подготовку файла
+                                </button>
+                            }
+                            @if (exportError) {
+                                <span role="alert">{{ exportError }}</span>
+                            }
+                        </div>
                     } @else {
                         Не удалось воспроизвести файл. Он мог быть удалён или использует кодек,
                         который не поддерживает встроенный плеер —
@@ -85,6 +133,17 @@
                                   ? 'скачайте его на компьютер.'
                                   : 'скачайте его на устройство.'
                         }}
+                    }
+                    @if (canCheckServerCompatibility) {
+                        <div class="video-modal__local-export">
+                            <button
+                                type="button"
+                                class="btn btn--ghost"
+                                (click)="checkServerCompatibility()"
+                            >
+                                Проверить совместимость на сервере
+                            </button>
+                        </div>
                     }
                 </div>
             } @else if (usingServerFallback) {

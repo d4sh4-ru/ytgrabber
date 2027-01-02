@@ -121,6 +121,17 @@
                         <app-icon name="download" [size]="15" />
                     </a>
                 }
+                @if (canInspectCompatibility) {
+                    <button
+                        type="button"
+                        class="media-card__action"
+                        title="Совместимость видео"
+                        aria-label="Совместимость видео"
+                        (click)="onCompatibility($event)"
+                    >
+                        <app-icon name="sliders" [size]="15" />
+                    </button>
+                }
                 @if (canShare && !isAudio) {
                     <button
                         type="button"
@@ -222,6 +233,15 @@
                         <app-icon name="download" [size]="18" />
                         {{ isDesktopApp ? 'Скачать на компьютер' : 'Скачать на устройство' }}
                     </a>
+                }
+                @if (canInspectCompatibility) {
+                    <button
+                        type="button"
+                        class="action-sheet__item"
+                        (click)="closeActions(actionSheet); onCompatibility($event)"
+                    >
+                        <app-icon name="sliders" [size]="18" /> Совместимость видео
+                    </button>
                 }
                 @if (canShare && !isAudio) {
                     <button

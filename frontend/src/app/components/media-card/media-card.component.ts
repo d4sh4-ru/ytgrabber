@@ -60,6 +60,9 @@ export class MediaCardComponent {
     @Output()
     public readonly shareRequested = new EventEmitter<model.VideoRecord>();
 
+    @Output()
+    public readonly compatibilityRequested = new EventEmitter<model.VideoRecord>();
+
     private readonly connectionService = inject(ConnectionService);
     protected readonly offlineLibrary = inject(OfflineLibraryService);
     private readonly notificationService = inject(NotificationService);
@@ -109,6 +112,10 @@ export class MediaCardComponent {
             this.offlineLibrary.thumbnail(this.item) ||
             (this.offlineMode ? '' : bypassServiceWorker(this.item.thumbnailUrl))
         );
+    }
+
+    protected get canInspectCompatibility(): boolean {
+        return !this.isDesktop && !this.offlineMode && !this.item.fileMissing && !this.isAudio;
     }
 
     protected get isAudio(): boolean {
@@ -240,6 +247,11 @@ export class MediaCardComponent {
 
     protected onDownloadCancelled(): void {
         this.downloadWarning = null;
+    }
+
+    protected onCompatibility(event: Event): void {
+        event.stopPropagation();
+        this.compatibilityRequested.emit(this.item);
     }
 
     protected onShare(event: Event): void {
